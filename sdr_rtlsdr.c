@@ -63,6 +63,7 @@ static struct {
     bool digital_agc;
     int ppm_error;
     int direct_sampling;
+    int bandwidth;
     uint8_t *bounce_buffer;
     iq_convert_fn converter;
     struct converter_state *converter_state;
@@ -81,6 +82,11 @@ void rtlsdrInitConfig()
     RTLSDR.digital_agc = false;
     RTLSDR.ppm_error = 0;
     RTLSDR.direct_sampling = 0;
+    // 3 MHz, as the SoapySDR driver's default: on an R820T this selects the tuner's 6 MHz
+    // IF filter. Left at 0 (auto), librtlsdr asks for the sample rate, 2.4 MHz, which the
+    // R820T driver maps to its narrow mode (about 2.3 MHz): it smears the pulses together
+    // and costs messages from distant aircraft
+    RTLSDR.bandwidth = 3000000;
     RTLSDR.bounce_buffer = NULL;
     RTLSDR.converter = NULL;
     RTLSDR.converter_state = NULL;
@@ -157,6 +163,7 @@ void rtlsdrShowHelp()
     printf("--enable-agc             enable digital AGC (not tuner AGC!)\n");
     printf("--ppm <correction>       set oscillator frequency correction in PPM\n");
     printf("--direct <0|1|2>         set direct sampling mode\n");
+    printf("--rtlsdr-bandwidth <hz>  set the tuner bandwidth (default: 3000000; 0 = auto, as stock)\n");
     printf("\n");
 }
 
@@ -171,6 +178,8 @@ bool rtlsdrHandleOption(int argc, char **argv, int *jptr)
         RTLSDR.ppm_error = atoi(argv[++j]);
     } else if (!strcmp(argv[j], "--direct") && more) {
         RTLSDR.direct_sampling = atoi(argv[++j]);
+    } else if (!strcmp(argv[j], "--rtlsdr-bandwidth") && more) {
+        RTLSDR.bandwidth = atoi(argv[++j]);
     } else {
         return false;
     }
@@ -277,6 +286,12 @@ bool rtlsdrOpen(void)
     rtlsdr_set_freq_correction(RTLSDR.dev, RTLSDR.ppm_error);
     rtlsdr_set_center_freq(RTLSDR.dev, Modes.freq);
     rtlsdr_set_sample_rate(RTLSDR.dev, (unsigned)Modes.sample_rate);
+    if (RTLSDR.bandwidth > 0 && !RTLSDR.direct_sampling) {
+        if (rtlsdr_set_tuner_bandwidth(RTLSDR.dev, (uint32_t) RTLSDR.bandwidth) < 0)
+            fprintf(stderr, "rtlsdr: can't set tuner bandwidth %d Hz\n", RTLSDR.bandwidth);
+        else
+            fprintf(stderr, "rtlsdr: tuner bandwidth %d Hz\n", RTLSDR.bandwidth);
+    }
 
     rtlsdr_reset_buffer(RTLSDR.dev);
 

@@ -53,6 +53,22 @@ masthead preamp). It changes only the receiver lines of
 `dump1090-fa.rtl`, and then runs `install-2400x-dev.sh`;
 `sudo sh install-2400x-receiver-dev.sh rtl` switches back.
 
+### RTL-SDR tuner bandwidth
+
+dump1090x sets an RTL-SDR dongle's tuner bandwidth to 3 MHz
+(`--rtlsdr-bandwidth`, default 3000000), as dump1090-fa's SoapySDR driver
+already does by default. On an R820T (FlightAware Pro Stick and Pro Stick
+Plus) this selects the tuner's 6 MHz filter. Stock dump1090-fa leaves it to
+librtlsdr, which at 2.4 MS/s asks for 2.4 MHz, and the R820T driver maps that
+to its narrow mode (about 2.3 MHz); it smears the pulses together. Measured on
+a Pro Stick Plus, switching between the two every 10 s for 30 minutes: stock
+dump1090-fa 11.1 +13.7% messages and +35.8% from beyond 50 NM, dump1090x +6.9% messages and +18.7% from beyond
+50 NM. The wider filter also passes signals within about 3 MHz of 1090 MHz
+(aircraft DME, for example) to the 8-bit ADC, so a very busy site, or a
+receiver with a lot of gain and no filtering, should compare it with
+`--rtlsdr-bandwidth 0` (auto, as stock), added to `EXTRA_OPTIONS` in
+`/etc/default/dump1090-fa`.
+
 ## Results
 
 A 60 s capture from a Raspberry Pi 4 with a FlightAware Pro Stick Plus
