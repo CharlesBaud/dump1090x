@@ -195,14 +195,16 @@ reliable ones:
 * a quick test first drops frames that can't become DF17/18: the DF bits that
   would have to change must all be among the least reliable (three quarters of
   the frames stop here);
-* the `weakest_bits` starch kernel picks the 12 least reliable
+* the `weakest_bits` starch kernel picks the 24 least reliable
   (`COHERENT_REPAIR_BITS`), in order (see below);
-* every combination of 1 to 4 of them (`COHERENT_REPAIR_FLIPS`) is a candidate.
+* every combination of 1 to 5 of them (`COHERENT_REPAIR_FLIPS`) is a candidate.
   The CRC syndrome is linear, so a combination's is the XOR of its bits' (each
-  from `crc.c`'s single-bit table, `modesBitSyndrome()`); a
-  combination of up to 4 is two disjoint sets of up to 2, so the 79 sets go in a
-  small hash table by syndrome and each is looked up against the frame's
-  syndrome XOR its own, instead of trying all 793 combinations;
+  from `crc.c`'s single-bit table, `modesBitSyndrome()`): the valid combinations
+  are the solutions of 24 linear equations over GF(2) in the 24 bits. Gaussian
+  elimination of the bits' syndromes, once per frame, gives one solution and the
+  null space (the combinations whose syndromes cancel, usually none or one or
+  two), so every valid combination is found without trying the 55,454 of up to 5
+  (the idea is from Stream1090's erasure repair, github.com/mgrone/stream1090);
 * the cheapest one (smallest sum of flipped reliabilities) that gives a DF17/18
   with a correct CRC wins.
 
@@ -231,7 +233,7 @@ from an aircraft being tracked. Its DF and 24 address bits are then known: for
 each reliable tracked aircraft recently heard in a CRC-checked message whose
 DF17 differs from the frame's DF and address bits only in bits among the
 frame's 24 weakest (`COHERENT_APRIORI_WEAK`), those bits are set to the
-aircraft's and the rest is repaired as above (up to 4 of the 12 weakest other
+aircraft's and the rest is repaired as above (up to 5 of the 24 weakest other
 bits; 3 from the magnitude bits, `COHERENT_APRIORI_MAG_FLIPS`, see below). Most
 frames have no aircraft that could match, so a quick scan comes first, letting
 through any bit under the 24-weakest ceiling, and the sort only follows when an
@@ -269,7 +271,11 @@ like a message whose bit errors `--fix` repaired.
   the right address but a wrong altitude and position (dump1090's CPR speed
   check rejected the position). From the magnitude bits that repair now
   flips at most 3 (299 combinations instead of 793), which removed it for
-  2–8% fewer tracked-aircraft repairs.
+  2–8% fewer tracked-aircraft repairs. (Those counts are for the first
+  version's 12 bits and 4 flips.) The 24 bits and 5 flips since then raise the
+  chance of a CRC match by noise to about 1 in 300 searches, before the cost,
+  margin and known-aircraft tests; on decoys (alternate 10 s blocks
+  time-reversed, 10-minute RSP1B capture) false frames went from 108 to 110.
 
 ## Results
 
@@ -500,8 +506,8 @@ not `CFLAGS`, which would replace `-O3`).
 | `COHERENT_GATE` | 96 | Minimum magnitude quality (first 56 bits, at most 176) to try |
 | `COHERENT_RHO2` | 614 | Minimum carrier coherence of the first half, in 1/1024 (0.6) |
 | `COHERENT_MIX` | 0 | 1: if the coherent frame fails, try it with each half from the magnitude bits |
-| `COHERENT_REPAIR_BITS` | 12 | Soft-decision repair: the least reliable bits it may flip (at most 16) |
-| `COHERENT_REPAIR_FLIPS` | 4 | ... and at most this many of them at once (at most 4) |
+| `COHERENT_REPAIR_BITS` | 24 | Soft-decision repair: the least reliable bits it may flip (at most 24, `COHERENT_APRIORI_WEAK`) |
+| `COHERENT_REPAIR_FLIPS` | 5 | ... and at most this many of them at once |
 | `COHERENT_REPAIR_MAG_GATE` | 128 | Minimum magnitude quality to repair from the magnitude bits |
 | `COHERENT_REPAIR_MAX_COST` | 3 | Confidence: at most this many average bits' worth changed |
 | `COHERENT_REPAIR_MIN_MARGIN` | 1 | ... and the next-best valid repair at least this much costlier |

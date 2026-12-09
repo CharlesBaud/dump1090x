@@ -101,81 +101,102 @@ static uint32_t costCeiling(int n)
 #define KEY_BIT(key)       ((int) ((key) & 255))
 #define KEY_COST(key)      ((uint32_t) (key) >> 8)
 
-// Every set of up to 2 of the n bits (the empty one too), by syndrome, in a small hash
-// table: a valid repair of up to COHERENT_REPAIR_FLIPS bits is two disjoint sets
-// whose syndromes XOR to the frame's. Built once per frame, then looked up for each
-// syndrome to repair (the tracked-aircraft repair tries several)
+// The n bits' syndromes in echelon form over GF(2), built once per frame and then solved
+// for each syndrome to repair (the tracked-aircraft repair tries several). A set of the
+// bits makes the CRC correct when the XOR of their syndromes equals the frame's: 24 linear
+// equations in n unknowns. Elimination gives one solution and the null space (the sets
+// whose syndromes cancel), so the valid sets are that solution XOR each combination of
+// null-space sets: 2^nnull of them, nearly always 1 to 4. The idea of solving for the
+// error pattern by GF(2) elimination is from Stream1090's erasure repair (Martin
+// Gronemann, https://github.com/mgrone/stream1090); the null-space enumeration keeps
+// this repair's cost and margin checks
+#define GF2_MAX_NULL 6
 struct flipTable {
     const uint32_t *key;                    // the bits, as cost << 8 | bit
-    int n, ns;
-    struct { uint32_t syn, cost; unsigned mask; } set[1 + COHERENT_REPAIR_BITS * (COHERENT_REPAIR_BITS + 1) / 2];
-    uint8_t slot[256];                      // set index + 1 by the syndrome's low byte, linear probing
+    int n;
+    uint32_t cost[32];
+    uint32_t piv_syn[24];                   // basis vector with leading bit b, or 0
+    uint32_t piv_mask[24];                  // ... as a set of the n bits
+    int nnull;
+    uint32_t null_mask[32];                 // the null space, as sets of the n bits
 };
 
 static void flipTableBuild(struct flipTable *t, const uint32_t *key, int n)
 {
-    _Static_assert(COHERENT_REPAIR_FLIPS <= 4 && COHERENT_REPAIR_BITS <= 16, "flipSearch() pairs sets of at most 2 bits");
-    uint32_t syn[COHERENT_REPAIR_BITS], cost[COHERENT_REPAIR_BITS];
+    _Static_assert(COHERENT_REPAIR_BITS <= 32, "sets of the bits are 32-bit masks");
+    memset(t->piv_syn, 0, sizeof(t->piv_syn));
+    t->nnull = 0;
     for (int j = 0; j < n; j++) {
-        syn[j] = modesBitSyndrome(KEY_BIT(key[j]));
-        cost[j] = KEY_COST(key[j]);
-    }
-
-    int ns = 0;
-    t->set[ns].syn = 0; t->set[ns].cost = 0; t->set[ns++].mask = 0;
-    for (int i = 0; i < n; i++) {
-        t->set[ns].syn = syn[i]; t->set[ns].cost = cost[i]; t->set[ns++].mask = 1u << i;
-        for (int j = i + 1; j < n; j++) {
-            t->set[ns].syn = syn[i] ^ syn[j]; t->set[ns].cost = cost[i] + cost[j]; t->set[ns++].mask = (1u << i) | (1u << j);
+        uint32_t v = modesBitSyndrome(KEY_BIT(key[j]));
+        uint32_t m = 1u << j;
+        t->cost[j] = KEY_COST(key[j]);
+        int b = 23;
+        for (; b >= 0; b--) {
+            if (!(v >> b & 1))
+                continue;
+            if (!t->piv_syn[b])
+                break;
+            v ^= t->piv_syn[b];
+            m ^= t->piv_mask[b];
         }
-    }
-    memset(t->slot, 0, sizeof(t->slot));
-    for (int k = 0; k < ns; k++) {
-        unsigned h = t->set[k].syn & 255;
-        while (t->slot[h])
-            h = (h + 1) & 255;
-        t->slot[h] = (uint8_t) (k + 1);
+        if (b >= 0) {                       // a new pivot
+            t->piv_syn[b] = v;
+            t->piv_mask[b] = m;
+        } else {                            // reduced to zero: a set whose syndromes cancel
+            t->null_mask[t->nnull++] = m;
+        }
     }
     t->key = key;
     t->n = n;
-    t->ns = ns;
 }
 
-// The cheapest valid set of up to max_flips bits for syndrome s0 (one that makes
-// the CRC correct), as a mask over the table's bits; with check_df, only sets that leave a DF17/18 (df: the
-// frame's DF). *best gets its cost and *second the next cheapest valid set's
-// (UINT32_MAX if none). Returns 0 if there is none. About 80 lookups instead of
-// trying every combination of up to 4 of 12 bits (793)
+// The cheapest valid set of up to max_flips bits for syndrome s0 (one that makes the CRC
+// correct), as a mask over the table's bits; with check_df, only sets that leave a DF17/18
+// (df: the frame's DF). *best gets its cost and *second the next cheapest valid set's
+// (UINT32_MAX if none). Returns 0 if there is none
 static unsigned flipSearch(const struct flipTable *t, uint32_t s0, int max_flips, int check_df, unsigned df,
                            uint32_t *best, uint32_t *second)
 {
     unsigned best_mask = 0;
     *best = *second = UINT32_MAX;
-    for (int k = 0; k < t->ns; k++) {
-        const uint32_t target = s0 ^ t->set[k].syn;
-        for (unsigned h = target & 255; t->slot[h]; h = (h + 1) & 255) {
-            const int m = t->slot[h] - 1;
-            if (t->set[m].syn != target || (t->set[m].mask & t->set[k].mask))
+    uint32_t p = 0;                         // one solution
+    for (int b = 23; b >= 0; b--) {
+        if (!(s0 >> b & 1))
+            continue;
+        if (!t->piv_syn[b])
+            return 0;                       // no set of these bits explains it
+        s0 ^= t->piv_syn[b];
+        p ^= t->piv_mask[b];
+    }
+    if (t->nnull > GF2_MAX_NULL)
+        return 0;                           // too many ways to explain it: not confident
+    const int nn = t->nnull;
+    for (unsigned combo = 0; combo < (1u << nn); combo++) {
+        unsigned mask = p;
+        for (int k = 0; k < nn; k++)
+            if (combo >> k & 1)
+                mask ^= t->null_mask[k];
+        if (!mask || __builtin_popcount(mask) > max_flips)
+            continue;
+        uint32_t c = 0;
+        for (unsigned mm = mask; mm; mm &= mm - 1)
+            c += t->cost[__builtin_ctz(mm)];
+        if (c >= *second)
+            continue;
+        if (check_df) {
+            unsigned d = df;                // DF17/18 after the flips
+            for (int j = 0; j < t->n; j++)
+                if ((mask & (1u << j)) && KEY_BIT(t->key[j]) < 5)
+                    d ^= 0x10u >> KEY_BIT(t->key[j]);
+            if (d != 17 && d != 18)
                 continue;
-            const unsigned mask = t->set[m].mask | t->set[k].mask;
-            const uint32_t c = t->set[m].cost + t->set[k].cost;
-            if (!mask || mask == best_mask || c >= *second || __builtin_popcount(mask) > max_flips)
-                continue;
-            if (check_df) {
-                unsigned d = df;            // DF17/18 after the flips
-                for (int j = 0; j < t->n; j++)
-                    if ((mask & (1u << j)) && KEY_BIT(t->key[j]) < 5)
-                        d ^= 0x10u >> KEY_BIT(t->key[j]);
-                if (d != 17 && d != 18)
-                    continue;
-            }
-            if (c < *best) {
-                *second = *best;
-                *best = c;
-                best_mask = mask;
-            } else {
-                *second = c;
-            }
+        }
+        if (c < *best) {
+            *second = *best;
+            *best = c;
+            best_mask = mask;
+        } else {
+            *second = c;
         }
     }
     return best_mask;

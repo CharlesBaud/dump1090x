@@ -32,10 +32,10 @@
 #define COHERENT_DUMP   0       // 1: with COHERENT_DIAG, one line per frame (frequency, errors)
 #endif
 #ifndef COHERENT_REPAIR_BITS
-#define COHERENT_REPAIR_BITS  12      // soft-decision repair: the least reliable bits it may flip
+#define COHERENT_REPAIR_BITS  24      // soft-decision repair: the least reliable bits it may flip
 #endif
 #ifndef COHERENT_REPAIR_FLIPS
-#define COHERENT_REPAIR_FLIPS 4       // and at most this many of them at once
+#define COHERENT_REPAIR_FLIPS 5       // and at most this many of them at once
 #endif
 #ifndef COHERENT_REPAIR_MAX_COST
 #define COHERENT_REPAIR_MAX_COST   3u  // confidence: at most this many average bits' worth changed
