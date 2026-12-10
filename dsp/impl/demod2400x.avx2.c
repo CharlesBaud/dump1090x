@@ -59,24 +59,6 @@ static inline __attribute__((always_inline)) uint8_t getlog_avx2(const __m128i c
 }
 
 
-// Exact floor(sqrt(x)) for x < 2^31, same steps as demod_isqrt()
-static inline __attribute__((always_inline))
-__m256i isqrt_u32x8_avx2(const __m256i x)
-{
-    // -ffast-math lets the compiler use a reciprocal sqrt estimate, so truncation
-    // is within one either way: correct in both directions
-    const __m256 f = _mm256_add_ps(_mm256_sqrt_ps(_mm256_cvtepi32_ps(x)), _mm256_set1_ps(1.0f / 64));
-    __m256i q = _mm256_cvttps_epi32(f);
-    // q * q > x (unsigned, q * q may reach 2^31): q - 1 unless max(q * q, x) == x
-    const __m256i qq = _mm256_mullo_epi32(q, q);
-    const __m256i ok = _mm256_cmpeq_epi32(_mm256_max_epu32(qq, x), x);
-    q = _mm256_sub_epi32(_mm256_sub_epi32(q, _mm256_set1_epi32(1)), ok);
-    // (q + 1)^2 <= x (unsigned, < 2^32): q + 1
-    const __m256i q1 = _mm256_add_epi32(q, _mm256_set1_epi32(1));
-    const __m256i q1q1 = _mm256_mullo_epi32(q1, q1);
-    return _mm256_sub_epi32(q, _mm256_cmpeq_epi32(_mm256_max_epu32(q1q1, x), x));
-}
-
 // demod_log8() of 8 filter outputs already rounded by UPSAMPLE_SHIFT, as 8 bytes (low half).
 // P + 1 < 2^31 (see demod2400x_coeffs.h), so the signed conversion is fine
 static inline __attribute__((always_inline))
@@ -413,7 +395,7 @@ static inline __attribute__((always_inline)) __m256i acc_u32x8_u64_avx2(const __
 // sum(raw) - 16 * corr, so the serial part is just a few scalar ops.
 static inline __attribute__((always_inline))
 void iqconv_block_avx2(const iq16x16_avx2_t r, int16_t * restrict out, int32_t *off_i, int32_t *off_q,
-                       __m256i *acc_level, __m256i *acc_power)
+                       __m256i *acc_power)
 {
     const int32_t corr_i = (*off_i + (1 << (IQ_DC_SHIFT - 1))) >> IQ_DC_SHIFT;
     const int32_t corr_q = (*off_q + (1 << (IQ_DC_SHIFT - 1))) >> IQ_DC_SHIFT;
@@ -429,17 +411,15 @@ void iqconv_block_avx2(const iq16x16_avx2_t r, int16_t * restrict out, int32_t *
 
     const __m256i corr = _mm256_set1_epi32((int32_t) (((uint32_t) corr_q << 16) | (uint16_t) corr_i));
 
-    __m256i level = _mm256_setzero_si256(), power = _mm256_setzero_si256();
+    __m256i power = _mm256_setzero_si256();
     for (int h = 0; h < 2; ++h) {
         const __m256i x = clamp12_s16x16_avx2(_mm256_sub_epi16(r.v[h], corr));
         _mm256_storeu_si256((__m256i *) (out + 16 * h), x);
 
         const __m256i m = _mm256_madd_epi16(x, x);              // I * I + Q * Q per sample
         power = _mm256_add_epi32(power, m);
-        level = _mm256_add_epi32(level, isqrt_u32x8_avx2(_mm256_slli_epi32(m, IQ_LEVEL_SHIFT)));
     }
 
-    *acc_level = acc_u32x8_u64_avx2(*acc_level, level);
     *acc_power = acc_u32x8_u64_avx2(*acc_power, power);
 }
 
@@ -452,39 +432,38 @@ static inline __attribute__((always_inline)) uint64_t hsum_u64x4_avx2(const __m2
 #define IQDATA_CONV_AVX2_BODY(fmt)                                                            \
     int16_t * restrict out = (int16_t *) out_u;                                               \
     int32_t off_i = dc_in[0], off_q = dc_in[1];                                       \
-    __m256i acc_level = _mm256_setzero_si256(), acc_power = _mm256_setzero_si256();           \
+    __m256i acc_power = _mm256_setzero_si256();                                               \
     unsigned n = 0;                                                                           \
                                                                                               \
     for (; n + IQ_DC_BLOCK <= len; n += IQ_DC_BLOCK)                                          \
-        iqconv_block_avx2(iqconv_load_##fmt##_avx2(in + n), out + 2 * n, &off_i, &off_q, &acc_level, &acc_power); \
+        iqconv_block_avx2(iqconv_load_##fmt##_avx2(in + n), out + 2 * n, &off_i, &off_q, &acc_power); \
                                                                                               \
     dc_out[0] = off_i;                                                                     \
     dc_out[1] = off_q;                                                                     \
-    uint64_t sum_level = hsum_u64x4_avx2(acc_level);                                          \
     uint64_t sum_power = hsum_u64x4_avx2(acc_power);                                          \
                                                                                               \
     if (n < len) {                                                                            \
         int16_t raw[2 * IQ_DC_BLOCK];                                                         \
         iqconv_raw_##fmt(in + n, raw, len - n);                                               \
-        iqconv_dc_block(raw, out + 2 * n, len - n, dc_out, &sum_level, &sum_power);        \
+        iqconv_dc_block(raw, out + 2 * n, len - n, dc_out, &sum_power);                    \
     }                                                                                         \
                                                                                               \
-    iqconv_stats(sum_level, sum_power, len, out_level, out_power);
+    iqconv_stats(sum_power, len, out_power);
 
 void STARCH_IMPL(iqdata_conv_uc8, avx2) (const uc8_t * restrict in, uint16_t * restrict out_u, unsigned len,
-                                         const int32_t *dc_in, int32_t *dc_out, double *out_level, double *out_power)
+                                         const int32_t *dc_in, int32_t *dc_out, double *out_power)
 {
     IQDATA_CONV_AVX2_BODY(uc8)
 }
 
 void STARCH_IMPL(iqdata_conv_sc16, avx2) (const sc16_t * restrict in, uint16_t * restrict out_u, unsigned len,
-                                          const int32_t *dc_in, int32_t *dc_out, double *out_level, double *out_power)
+                                          const int32_t *dc_in, int32_t *dc_out, double *out_power)
 {
     IQDATA_CONV_AVX2_BODY(sc16)
 }
 
 void STARCH_IMPL(iqdata_conv_sc16q11, avx2) (const sc16_t * restrict in, uint16_t * restrict out_u, unsigned len,
-                                             const int32_t *dc_in, int32_t *dc_out, double *out_level, double *out_power)
+                                             const int32_t *dc_in, int32_t *dc_out, double *out_power)
 {
     IQDATA_CONV_AVX2_BODY(sc16q11)
 }

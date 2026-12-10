@@ -1,6 +1,6 @@
 // Part of dump1090, a Mode S message decoder for RTLSDR devices.
 //
-// demod2400x_iqconv.h: DC removal and level/power sums shared by the
+// demod2400x_iqconv.h: DC removal and the power sum shared by the
 // iqdata_conv_* starch kernels (dsp/impl/demod2400x.*.c). The SIMD versions
 // use these for their tails, so every flavour gives the same bits.
 //
@@ -24,9 +24,6 @@
 // updated with the block's sum, so the SIMD versions need no serial loop.
 #define IQ_DC_SHIFT 14
 #define IQ_DC_BLOCK 16
-
-// Level is summed as floor(sqrt(magsq << IQ_LEVEL_SHIFT)), i.e. magnitude * 8
-#define IQ_LEVEL_SHIFT 6
 
 // Raw samples -> 12-bit signed interleaved I,Q (before DC removal)
 static inline void iqconv_raw_uc8(const uc8_t *in, int16_t *raw, unsigned n)
@@ -59,14 +56,14 @@ static inline void iqconv_raw_sc16q11(const sc16_t *in, int16_t *raw, unsigned n
 }
 
 // Remove DC from one block of n <= IQ_DC_BLOCK samples, clamp to 12 bits,
-// and add the block to the level/power sums
+// and add the block to the power sum
 static inline void iqconv_dc_block(const int16_t *raw, int16_t *out, unsigned n,
-                                   int32_t *offset, uint64_t *sum_level, uint64_t *sum_power)
+                                   int32_t *offset, uint64_t *sum_power)
 {
     const int32_t corr_i = (offset[0] + (1 << (IQ_DC_SHIFT - 1))) >> IQ_DC_SHIFT;
     const int32_t corr_q = (offset[1] + (1 << (IQ_DC_SHIFT - 1))) >> IQ_DC_SHIFT;
     int32_t sum_i = 0, sum_q = 0;
-    uint32_t level = 0, power = 0;
+    uint32_t power = 0;
 
     for (unsigned k = 0; k < n; ++k) {
         int32_t ii = raw[2 * k] - corr_i;
@@ -81,22 +78,18 @@ static inline void iqconv_dc_block(const int16_t *raw, int16_t *out, unsigned n,
 
         uint32_t magsq = (uint32_t) (ii * ii + qq * qq);   // <= 2^23
         power += magsq;
-        level += demod_isqrt(magsq << IQ_LEVEL_SHIFT);
     }
 
     offset[0] += sum_i;
     offset[1] += sum_q;
-    *sum_level += level;
     *sum_power += power;
 }
 
-// Mean level and power, normalised so 12-bit full scale (2048) = 1.0
-static inline void iqconv_stats(uint64_t sum_level, uint64_t sum_power, unsigned len,
-                                double *out_level, double *out_power)
+// Mean power, normalised so 12-bit full scale (2048) = 1.0. No mean level: it needs a
+// square root per sample, and its only user, the Mode A/C demodulator, takes it from
+// the magnitudes it makes anyway (demodulate2400AC())
+static inline void iqconv_stats(uint64_t sum_power, unsigned len, double *out_power)
 {
-    if (out_level != NULL)
-        *out_level = len ? (double) sum_level / (1 << (IQ_LEVEL_SHIFT / 2)) / 2048.0 / len : 0;
-
     if (out_power != NULL)
         *out_power = len ? (double) sum_power / 2048.0 / 2048.0 / len : 0;
 }

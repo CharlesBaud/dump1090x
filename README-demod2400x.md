@@ -188,12 +188,11 @@ then `make test`):
 
 The gcc and clang AArch64 builds give byte-identical decoder output,
 timestamps included. On x86, clang with `-ffast-math` compiles AVX2 square
-roots to a reciprocal-square-root estimate (`vrsqrtps`), so the one that
-remains, in the input converter's mean level, corrects the estimate in both
-directions to stay exact; the upsampler, preamble search and bit decoding have
-no floating-point square root or divide (the bit quality's one division is an
-exact integer one). QEMU computes these estimates exactly, so x86
-correctness also needs a run on real hardware. All the AVX2 kernels, including the mirrored upsampler,
+roots to a reciprocal-square-root estimate (`vrsqrtps`), which QEMU computes
+exactly. The kernels no longer have any floating-point square root or divide
+(the bit quality's one division is an exact integer one, and the input
+converter gives no mean level), but x86 correctness is still checked on real
+hardware. All the AVX2 kernels, including the mirrored upsampler,
 `decode_bits` and `coherent_decode`, pass `starch-benchmark -V` on real x86-64
 hardware, also after the change to 8-bit log power, which made the AVX2
 `upsample12` 39% faster (1.43 → 0.87 ms per call) and `locate_preamble` 47%

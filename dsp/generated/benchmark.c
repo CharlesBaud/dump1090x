@@ -412,12 +412,12 @@ static void starch_benchmark_run_decode_bits( const uint8_t * arg0, unsigned arg
 
 /* prototypes for benchmark helpers provided by user code */
 void starch_iqdata_conv_sc16_benchmark (void);
-bool starch_iqdata_conv_sc16_benchmark_verify ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5, double * arg6 );
+bool starch_iqdata_conv_sc16_benchmark_verify ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5 );
 
 /* prototype the benchmarking function so that we can build with -Wmissing-declarations */
 void starch_iqdata_conv_sc16_benchmark(void);
 
-static void starch_benchmark_one_iqdata_conv_sc16( starch_iqdata_conv_sc16_regentry * _entry, const sc16_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5, double * arg6 )
+static void starch_benchmark_one_iqdata_conv_sc16( starch_iqdata_conv_sc16_regentry * _entry, const sc16_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5 )
 {
     fprintf(stderr, "  %-40s  ", _entry->name);
 
@@ -444,10 +444,10 @@ static void starch_benchmark_one_iqdata_conv_sc16( starch_iqdata_conv_sc16_regen
 
     /* initial warmup */
     for (unsigned _loop = 0; _loop < starch_benchmark_warmup_loops; ++_loop)
-        _entry->callable ( arg0, arg1, arg2, arg3, arg4, arg5, arg6 );
+        _entry->callable ( arg0, arg1, arg2, arg3, arg4, arg5 );
 
     /* verify correctness of the output */
-    if (! starch_iqdata_conv_sc16_benchmark_verify ( arg0, arg1, arg2, arg3, arg4, arg5, arg6 )) {
+    if (! starch_iqdata_conv_sc16_benchmark_verify ( arg0, arg1, arg2, arg3, arg4, arg5 )) {
         fprintf(stderr, "skipped (verification failed)\n");
         starch_benchmark_validation_failed = true;
         return;
@@ -465,7 +465,7 @@ static void starch_benchmark_one_iqdata_conv_sc16( starch_iqdata_conv_sc16_regen
         _loops *= 2;
         starch_benchmark_get_time(&_start);
         for (uint64_t _loop = 0; _loop < _loops; ++_loop)
-            _entry->callable ( arg0, arg1, arg2, arg3, arg4, arg5, arg6 );
+            _entry->callable ( arg0, arg1, arg2, arg3, arg4, arg5 );
         starch_benchmark_get_time(&_end);
         _elapsed = starch_benchmark_elapsed(&_start, &_end);
     }
@@ -479,7 +479,7 @@ static void starch_benchmark_one_iqdata_conv_sc16( starch_iqdata_conv_sc16_regen
     for (unsigned _iter = 0; _iter < starch_benchmark_iterations; ++_iter) {
         starch_benchmark_get_time(&_start);
         for (uint64_t _loop = 0; _loop < _loops; ++_loop)
-            _entry->callable ( arg0, arg1, arg2, arg3, arg4, arg5, arg6 );
+            _entry->callable ( arg0, arg1, arg2, arg3, arg4, arg5 );
         starch_benchmark_get_time(&_end);
         uint64_t _elapsed_one = starch_benchmark_elapsed(&_start, &_end);
         if (_elapsed_one < _elapsed_min)
@@ -516,21 +516,21 @@ static void starch_benchmark_one_iqdata_conv_sc16( starch_iqdata_conv_sc16_regen
     ++starch_benchmark_result_count;
 }
 
-static void starch_benchmark_run_iqdata_conv_sc16( const sc16_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5, double * arg6 )
+static void starch_benchmark_run_iqdata_conv_sc16( const sc16_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5 )
 {
     for (starch_iqdata_conv_sc16_regentry *_entry = starch_iqdata_conv_sc16_registry; _entry->name; ++_entry) {
-        starch_benchmark_one_iqdata_conv_sc16( _entry, arg0, arg1, arg2, arg3, arg4, arg5, arg6 );
+        starch_benchmark_one_iqdata_conv_sc16( _entry, arg0, arg1, arg2, arg3, arg4, arg5 );
     }
 }
 
 /* prototypes for benchmark helpers provided by user code */
 void starch_iqdata_conv_sc16q11_benchmark (void);
-bool starch_iqdata_conv_sc16q11_benchmark_verify ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5, double * arg6 );
+bool starch_iqdata_conv_sc16q11_benchmark_verify ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5 );
 
 /* prototype the benchmarking function so that we can build with -Wmissing-declarations */
 void starch_iqdata_conv_sc16q11_benchmark(void);
 
-static void starch_benchmark_one_iqdata_conv_sc16q11( starch_iqdata_conv_sc16q11_regentry * _entry, const sc16_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5, double * arg6 )
+static void starch_benchmark_one_iqdata_conv_sc16q11( starch_iqdata_conv_sc16q11_regentry * _entry, const sc16_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5 )
 {
     fprintf(stderr, "  %-40s  ", _entry->name);
 
@@ -557,10 +557,10 @@ static void starch_benchmark_one_iqdata_conv_sc16q11( starch_iqdata_conv_sc16q11
 
     /* initial warmup */
     for (unsigned _loop = 0; _loop < starch_benchmark_warmup_loops; ++_loop)
-        _entry->callable ( arg0, arg1, arg2, arg3, arg4, arg5, arg6 );
+        _entry->callable ( arg0, arg1, arg2, arg3, arg4, arg5 );
 
     /* verify correctness of the output */
-    if (! starch_iqdata_conv_sc16q11_benchmark_verify ( arg0, arg1, arg2, arg3, arg4, arg5, arg6 )) {
+    if (! starch_iqdata_conv_sc16q11_benchmark_verify ( arg0, arg1, arg2, arg3, arg4, arg5 )) {
         fprintf(stderr, "skipped (verification failed)\n");
         starch_benchmark_validation_failed = true;
         return;
@@ -578,7 +578,7 @@ static void starch_benchmark_one_iqdata_conv_sc16q11( starch_iqdata_conv_sc16q11
         _loops *= 2;
         starch_benchmark_get_time(&_start);
         for (uint64_t _loop = 0; _loop < _loops; ++_loop)
-            _entry->callable ( arg0, arg1, arg2, arg3, arg4, arg5, arg6 );
+            _entry->callable ( arg0, arg1, arg2, arg3, arg4, arg5 );
         starch_benchmark_get_time(&_end);
         _elapsed = starch_benchmark_elapsed(&_start, &_end);
     }
@@ -592,7 +592,7 @@ static void starch_benchmark_one_iqdata_conv_sc16q11( starch_iqdata_conv_sc16q11
     for (unsigned _iter = 0; _iter < starch_benchmark_iterations; ++_iter) {
         starch_benchmark_get_time(&_start);
         for (uint64_t _loop = 0; _loop < _loops; ++_loop)
-            _entry->callable ( arg0, arg1, arg2, arg3, arg4, arg5, arg6 );
+            _entry->callable ( arg0, arg1, arg2, arg3, arg4, arg5 );
         starch_benchmark_get_time(&_end);
         uint64_t _elapsed_one = starch_benchmark_elapsed(&_start, &_end);
         if (_elapsed_one < _elapsed_min)
@@ -629,21 +629,21 @@ static void starch_benchmark_one_iqdata_conv_sc16q11( starch_iqdata_conv_sc16q11
     ++starch_benchmark_result_count;
 }
 
-static void starch_benchmark_run_iqdata_conv_sc16q11( const sc16_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5, double * arg6 )
+static void starch_benchmark_run_iqdata_conv_sc16q11( const sc16_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5 )
 {
     for (starch_iqdata_conv_sc16q11_regentry *_entry = starch_iqdata_conv_sc16q11_registry; _entry->name; ++_entry) {
-        starch_benchmark_one_iqdata_conv_sc16q11( _entry, arg0, arg1, arg2, arg3, arg4, arg5, arg6 );
+        starch_benchmark_one_iqdata_conv_sc16q11( _entry, arg0, arg1, arg2, arg3, arg4, arg5 );
     }
 }
 
 /* prototypes for benchmark helpers provided by user code */
 void starch_iqdata_conv_uc8_benchmark (void);
-bool starch_iqdata_conv_uc8_benchmark_verify ( const uc8_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5, double * arg6 );
+bool starch_iqdata_conv_uc8_benchmark_verify ( const uc8_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5 );
 
 /* prototype the benchmarking function so that we can build with -Wmissing-declarations */
 void starch_iqdata_conv_uc8_benchmark(void);
 
-static void starch_benchmark_one_iqdata_conv_uc8( starch_iqdata_conv_uc8_regentry * _entry, const uc8_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5, double * arg6 )
+static void starch_benchmark_one_iqdata_conv_uc8( starch_iqdata_conv_uc8_regentry * _entry, const uc8_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5 )
 {
     fprintf(stderr, "  %-40s  ", _entry->name);
 
@@ -670,10 +670,10 @@ static void starch_benchmark_one_iqdata_conv_uc8( starch_iqdata_conv_uc8_regentr
 
     /* initial warmup */
     for (unsigned _loop = 0; _loop < starch_benchmark_warmup_loops; ++_loop)
-        _entry->callable ( arg0, arg1, arg2, arg3, arg4, arg5, arg6 );
+        _entry->callable ( arg0, arg1, arg2, arg3, arg4, arg5 );
 
     /* verify correctness of the output */
-    if (! starch_iqdata_conv_uc8_benchmark_verify ( arg0, arg1, arg2, arg3, arg4, arg5, arg6 )) {
+    if (! starch_iqdata_conv_uc8_benchmark_verify ( arg0, arg1, arg2, arg3, arg4, arg5 )) {
         fprintf(stderr, "skipped (verification failed)\n");
         starch_benchmark_validation_failed = true;
         return;
@@ -691,7 +691,7 @@ static void starch_benchmark_one_iqdata_conv_uc8( starch_iqdata_conv_uc8_regentr
         _loops *= 2;
         starch_benchmark_get_time(&_start);
         for (uint64_t _loop = 0; _loop < _loops; ++_loop)
-            _entry->callable ( arg0, arg1, arg2, arg3, arg4, arg5, arg6 );
+            _entry->callable ( arg0, arg1, arg2, arg3, arg4, arg5 );
         starch_benchmark_get_time(&_end);
         _elapsed = starch_benchmark_elapsed(&_start, &_end);
     }
@@ -705,7 +705,7 @@ static void starch_benchmark_one_iqdata_conv_uc8( starch_iqdata_conv_uc8_regentr
     for (unsigned _iter = 0; _iter < starch_benchmark_iterations; ++_iter) {
         starch_benchmark_get_time(&_start);
         for (uint64_t _loop = 0; _loop < _loops; ++_loop)
-            _entry->callable ( arg0, arg1, arg2, arg3, arg4, arg5, arg6 );
+            _entry->callable ( arg0, arg1, arg2, arg3, arg4, arg5 );
         starch_benchmark_get_time(&_end);
         uint64_t _elapsed_one = starch_benchmark_elapsed(&_start, &_end);
         if (_elapsed_one < _elapsed_min)
@@ -742,10 +742,10 @@ static void starch_benchmark_one_iqdata_conv_uc8( starch_iqdata_conv_uc8_regentr
     ++starch_benchmark_result_count;
 }
 
-static void starch_benchmark_run_iqdata_conv_uc8( const uc8_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5, double * arg6 )
+static void starch_benchmark_run_iqdata_conv_uc8( const uc8_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5 )
 {
     for (starch_iqdata_conv_uc8_regentry *_entry = starch_iqdata_conv_uc8_registry; _entry->name; ++_entry) {
-        starch_benchmark_one_iqdata_conv_uc8( _entry, arg0, arg1, arg2, arg3, arg4, arg5, arg6 );
+        starch_benchmark_one_iqdata_conv_uc8( _entry, arg0, arg1, arg2, arg3, arg4, arg5 );
     }
 }
 

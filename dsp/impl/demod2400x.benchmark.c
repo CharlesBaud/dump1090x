@@ -205,7 +205,7 @@ bool STARCH_BENCHMARK_VERIFY(locate_preamble) (const uint8_t *pp, int nt, unsign
 
 static const int32_t iqconv_bench_dc[2] = { 40 * 4096, -25 * 4096 };
 static int32_t iqconv_bench_dc_out[2];
-static double iqconv_bench_level, iqconv_bench_power;
+static double iqconv_bench_power;
 
 // Raw I/Q with a DC offset, background noise, bursts and some full-scale samples,
 // scaled by 'scale' around 'centre' and limited to lo..hi
@@ -246,7 +246,7 @@ static uint16_t *iqconv_bench_out(void)
 
 // Compare against the reference, then poison the outputs for the next implementation
 static bool iqconv_bench_check(uint16_t *out, const uint16_t *ref, unsigned len, int32_t *dc, const int32_t *ref_dc,
-                               double level, double ref_level, double power, double ref_power)
+                               double power, double ref_power)
 {
     bool okay = true;
     for (unsigned k = 0; k < 2 * len; ++k) {
@@ -260,8 +260,8 @@ static bool iqconv_bench_check(uint16_t *out, const uint16_t *ref, unsigned len,
         fprintf(stderr, "verification failed: dc_offset=(%d,%d), expected (%d,%d)\n", dc[0], dc[1], ref_dc[0], ref_dc[1]);
         okay = false;
     }
-    if (okay && (level != ref_level || power != ref_power)) {
-        fprintf(stderr, "verification failed: level=%.9g power=%.9g, expected %.9g %.9g\n", level, power, ref_level, ref_power);
+    if (okay && power != ref_power) {
+        fprintf(stderr, "verification failed: power=%.9g, expected %.9g\n", power, ref_power);
         okay = false;
     }
 
@@ -282,7 +282,7 @@ void STARCH_BENCHMARK(iqdata_conv_uc8) (void)
             in[n].I = (uint8_t) (raw[2 * n] >> 4);
             in[n].Q = (uint8_t) (raw[2 * n + 1] >> 4);
         }
-        STARCH_BENCHMARK_RUN( iqdata_conv_uc8, in, out, IQCONV_BENCH_LEN, iqconv_bench_dc, iqconv_bench_dc_out, &iqconv_bench_level, &iqconv_bench_power );
+        STARCH_BENCHMARK_RUN( iqdata_conv_uc8, in, out, IQCONV_BENCH_LEN, iqconv_bench_dc, iqconv_bench_dc_out, &iqconv_bench_power );
     }
 
     free(raw);
@@ -291,18 +291,18 @@ void STARCH_BENCHMARK(iqdata_conv_uc8) (void)
 }
 
 bool STARCH_BENCHMARK_VERIFY(iqdata_conv_uc8) (const uc8_t *in, uint16_t *out, unsigned len, const int32_t *dc_in, int32_t *dc,
-                                                double *level, double *power)
+                                                double *power)
 {
     uint16_t *ref = malloc(2 * (size_t) len * sizeof(*ref));
     if (!ref)
         return false;
 
     int32_t ref_dc[2];
-    double ref_level, ref_power;
+    double ref_power;
     memset(ref, DEMOD2400X_BENCH_POISON, 2 * (size_t) len * sizeof(*ref));
-    starch_iqdata_conv_uc8_generic_generic(in, ref, len, dc_in, ref_dc, &ref_level, &ref_power);
+    starch_iqdata_conv_uc8_generic_generic(in, ref, len, dc_in, ref_dc, &ref_power);
 
-    bool okay = iqconv_bench_check(out, ref, len, dc, ref_dc, *level, ref_level, *power, ref_power);
+    bool okay = iqconv_bench_check(out, ref, len, dc, ref_dc, *power, ref_power);
     free(ref);
     return okay;
 }
@@ -319,7 +319,7 @@ void STARCH_BENCHMARK(iqdata_conv_sc16) (void)
             in[n].I = (uint16_t) htole16((uint16_t) (raw[2 * n] + (n & 15)));     // low bits dropped by >> 4
             in[n].Q = (uint16_t) htole16((uint16_t) (raw[2 * n + 1] + (n & 15)));
         }
-        STARCH_BENCHMARK_RUN( iqdata_conv_sc16, in, out, IQCONV_BENCH_LEN, iqconv_bench_dc, iqconv_bench_dc_out, &iqconv_bench_level, &iqconv_bench_power );
+        STARCH_BENCHMARK_RUN( iqdata_conv_sc16, in, out, IQCONV_BENCH_LEN, iqconv_bench_dc, iqconv_bench_dc_out, &iqconv_bench_power );
     }
 
     free(raw);
@@ -328,18 +328,18 @@ void STARCH_BENCHMARK(iqdata_conv_sc16) (void)
 }
 
 bool STARCH_BENCHMARK_VERIFY(iqdata_conv_sc16) (const sc16_t *in, uint16_t *out, unsigned len, const int32_t *dc_in, int32_t *dc,
-                                                double *level, double *power)
+                                                double *power)
 {
     uint16_t *ref = malloc(2 * (size_t) len * sizeof(*ref));
     if (!ref)
         return false;
 
     int32_t ref_dc[2];
-    double ref_level, ref_power;
+    double ref_power;
     memset(ref, DEMOD2400X_BENCH_POISON, 2 * (size_t) len * sizeof(*ref));
-    starch_iqdata_conv_sc16_generic_generic(in, ref, len, dc_in, ref_dc, &ref_level, &ref_power);
+    starch_iqdata_conv_sc16_generic_generic(in, ref, len, dc_in, ref_dc, &ref_power);
 
-    bool okay = iqconv_bench_check(out, ref, len, dc, ref_dc, *level, ref_level, *power, ref_power);
+    bool okay = iqconv_bench_check(out, ref, len, dc, ref_dc, *power, ref_power);
     free(ref);
     return okay;
 }
@@ -356,7 +356,7 @@ void STARCH_BENCHMARK(iqdata_conv_sc16q11) (void)
             in[n].I = (uint16_t) htole16((uint16_t) raw[2 * n]);
             in[n].Q = (uint16_t) htole16((uint16_t) raw[2 * n + 1]);
         }
-        STARCH_BENCHMARK_RUN( iqdata_conv_sc16q11, in, out, IQCONV_BENCH_LEN, iqconv_bench_dc, iqconv_bench_dc_out, &iqconv_bench_level, &iqconv_bench_power );
+        STARCH_BENCHMARK_RUN( iqdata_conv_sc16q11, in, out, IQCONV_BENCH_LEN, iqconv_bench_dc, iqconv_bench_dc_out, &iqconv_bench_power );
     }
 
     free(raw);
@@ -365,18 +365,18 @@ void STARCH_BENCHMARK(iqdata_conv_sc16q11) (void)
 }
 
 bool STARCH_BENCHMARK_VERIFY(iqdata_conv_sc16q11) (const sc16_t *in, uint16_t *out, unsigned len, const int32_t *dc_in, int32_t *dc,
-                                                double *level, double *power)
+                                                double *power)
 {
     uint16_t *ref = malloc(2 * (size_t) len * sizeof(*ref));
     if (!ref)
         return false;
 
     int32_t ref_dc[2];
-    double ref_level, ref_power;
+    double ref_power;
     memset(ref, DEMOD2400X_BENCH_POISON, 2 * (size_t) len * sizeof(*ref));
-    starch_iqdata_conv_sc16q11_generic_generic(in, ref, len, dc_in, ref_dc, &ref_level, &ref_power);
+    starch_iqdata_conv_sc16q11_generic_generic(in, ref, len, dc_in, ref_dc, &ref_power);
 
-    bool okay = iqconv_bench_check(out, ref, len, dc, ref_dc, *level, ref_level, *power, ref_power);
+    bool okay = iqconv_bench_check(out, ref, len, dc, ref_dc, *power, ref_power);
     free(ref);
     return okay;
 }

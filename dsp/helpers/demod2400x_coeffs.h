@@ -85,25 +85,6 @@ static inline void upsample_mirror_coeffs(int16_t pc[3][4], int16_t mc[3][4])
         }
 }
 
-// Exact floor(sqrt(x)) for x < 2^31, for USE_MAGNITUDE.
-// After adding 2^-6 the truncated sqrtf is the exact result or within one of it
-// (sqrtf may be an estimate under -ffast-math), fixed with integer checks. Exact,
-// so generic, NEON and AVX2
-// (which use the same steps in vector form) give bit-identical results.
-static inline __attribute__((always_inline))  uint32_t demod_isqrt(uint32_t x)
-{
-    uint32_t q = (uint32_t) (__builtin_sqrtf((float) x) + 1.0f / 64);
-    // Correct in both directions: under -ffast-math the sqrt may be an estimate
-    q -= (q * q > x);
-    return q + ((q + 1) * (q + 1) <= x);
-}
-
-// Square root used by getpow() in USE_MAGNITUDE mode. Override on the command line
-// to compare, e.g. -DDEMOD_SQRT(x)='((uint32_t)sqrtf((float)(x)))'
-#ifndef DEMOD_SQRT
-#define DEMOD_SQRT(x) demod_isqrt(x)
-#endif
-
 // 8-bit log of the upsampler power, L ~ 8 log2(P + 1): the float of P + 1 is
 // 2^e (1 + f), so its bits >> 20 are 8 (e + 127) + the top 3 bits of f, and
 // L = 8e + floor(8f). f is the linear mantissa, at most 0.69 of a step below

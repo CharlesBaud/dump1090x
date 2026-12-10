@@ -595,8 +595,15 @@ void demodulate2400AC(struct mag_buf *mag)
 
     memset(&mm, 0, sizeof(mm));
 
-    double noise_stddev = sqrt(mag->mean_power - mag->mean_level * mag->mean_level); // Var(X) = E[(X-E[X])^2] = E[X^2] - (E[X])^2
-    unsigned noise_level = (unsigned) ((mag->mean_power + noise_stddev) * 65535 + 0.5);
+    double mean_level = mag->mean_level, mean_power = mag->mean_power;
+#ifdef DEMOD_2400X
+    // The I/Q converters give no mean level (it costs a square root per sample), so
+    // take both from the magnitudes, as the stock converters do
+    if (Modes.demod_2400x)
+        starch_mean_power_u16(m + mag->overlap, mlen, &mean_level, &mean_power);
+#endif
+    double noise_stddev = sqrt(mean_power - mean_level * mean_level); // Var(X) = E[(X-E[X])^2] = E[X^2] - (E[X])^2
+    unsigned noise_level = (unsigned) ((mean_power + noise_stddev) * 65535 + 0.5);
 
     for (f1_sample = 1; f1_sample < mlen; ++f1_sample) {
         // Mode A/C messages should match this bit sequence:

@@ -153,63 +153,63 @@ int STARCH_IMPL(locate_preamble, generic) (const uint8_t * restrict pp, int nt, 
 
 
 // Input conversion: raw samples -> DC-removed 12-bit signed interleaved I,Q in the
-// FIFO buffer, plus mean level and power. The DC filter starts from dc_in[2] (I, Q)
+// FIFO buffer, plus mean power. The DC filter starts from dc_in[2] (I, Q)
 // and leaves its final state in dc_out[2]; they may be the same array.
 void STARCH_IMPL(iqdata_conv_uc8, generic) (const uc8_t * restrict in, uint16_t * restrict out_u, unsigned len,
-                                         const int32_t *dc_in, int32_t *dc_out, double *out_level, double *out_power)
+                                         const int32_t *dc_in, int32_t *dc_out, double *out_power)
 {
     int16_t * restrict out = (int16_t *) out_u;   // signed I/Q stored in the uint16_t FIFO buffer
     int16_t raw[2 * IQ_DC_BLOCK];
     int32_t offset[2] = { dc_in[0], dc_in[1] };
-    uint64_t sum_level = 0, sum_power = 0;
+    uint64_t sum_power = 0;
 
     for (unsigned n = 0; n < len; n += IQ_DC_BLOCK) {
         unsigned nb = MIN(IQ_DC_BLOCK, len - n);
         iqconv_raw_uc8(in + n, raw, nb);
-        iqconv_dc_block(raw, out + 2 * n, nb, offset, &sum_level, &sum_power);
+        iqconv_dc_block(raw, out + 2 * n, nb, offset, &sum_power);
     }
 
     dc_out[0] = offset[0];
     dc_out[1] = offset[1];
-    iqconv_stats(sum_level, sum_power, len, out_level, out_power);
+    iqconv_stats(sum_power, len, out_power);
 }
 
 void STARCH_IMPL(iqdata_conv_sc16, generic) (const sc16_t * restrict in, uint16_t * restrict out_u, unsigned len,
-                                         const int32_t *dc_in, int32_t *dc_out, double *out_level, double *out_power)
+                                         const int32_t *dc_in, int32_t *dc_out, double *out_power)
 {
     int16_t * restrict out = (int16_t *) out_u;   // signed I/Q stored in the uint16_t FIFO buffer
     int16_t raw[2 * IQ_DC_BLOCK];
     int32_t offset[2] = { dc_in[0], dc_in[1] };
-    uint64_t sum_level = 0, sum_power = 0;
+    uint64_t sum_power = 0;
 
     for (unsigned n = 0; n < len; n += IQ_DC_BLOCK) {
         unsigned nb = MIN(IQ_DC_BLOCK, len - n);
         iqconv_raw_sc16(in + n, raw, nb);
-        iqconv_dc_block(raw, out + 2 * n, nb, offset, &sum_level, &sum_power);
+        iqconv_dc_block(raw, out + 2 * n, nb, offset, &sum_power);
     }
 
     dc_out[0] = offset[0];
     dc_out[1] = offset[1];
-    iqconv_stats(sum_level, sum_power, len, out_level, out_power);
+    iqconv_stats(sum_power, len, out_power);
 }
 
 void STARCH_IMPL(iqdata_conv_sc16q11, generic) (const sc16_t * restrict in, uint16_t * restrict out_u, unsigned len,
-                                         const int32_t *dc_in, int32_t *dc_out, double *out_level, double *out_power)
+                                         const int32_t *dc_in, int32_t *dc_out, double *out_power)
 {
     int16_t * restrict out = (int16_t *) out_u;   // signed I/Q stored in the uint16_t FIFO buffer
     int16_t raw[2 * IQ_DC_BLOCK];
     int32_t offset[2] = { dc_in[0], dc_in[1] };
-    uint64_t sum_level = 0, sum_power = 0;
+    uint64_t sum_power = 0;
 
     for (unsigned n = 0; n < len; n += IQ_DC_BLOCK) {
         unsigned nb = MIN(IQ_DC_BLOCK, len - n);
         iqconv_raw_sc16q11(in + n, raw, nb);
-        iqconv_dc_block(raw, out + 2 * n, nb, offset, &sum_level, &sum_power);
+        iqconv_dc_block(raw, out + 2 * n, nb, offset, &sum_power);
     }
 
     dc_out[0] = offset[0];
     dc_out[1] = offset[1];
-    iqconv_stats(sum_level, sum_power, len, out_level, out_power);
+    iqconv_stats(sum_power, len, out_power);
 }
 
 

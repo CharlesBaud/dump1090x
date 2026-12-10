@@ -266,13 +266,13 @@ starch_iqdata_conv_sc16_regentry * starch_iqdata_conv_sc16_select() {
     return NULL;
 }
 
-static void starch_iqdata_conv_sc16_dispatch ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5, double * arg6 ) {
+static void starch_iqdata_conv_sc16_dispatch ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5 ) {
     starch_iqdata_conv_sc16_regentry *entry = starch_iqdata_conv_sc16_select();
     if (!entry)
         abort();
 
     starch_iqdata_conv_sc16 = entry->callable;
-    starch_iqdata_conv_sc16 ( arg0, arg1, arg2, arg3, arg4, arg5, arg6 );
+    starch_iqdata_conv_sc16 ( arg0, arg1, arg2, arg3, arg4, arg5 );
 }
 
 starch_iqdata_conv_sc16_ptr starch_iqdata_conv_sc16 = starch_iqdata_conv_sc16_dispatch;
@@ -344,13 +344,13 @@ starch_iqdata_conv_sc16q11_regentry * starch_iqdata_conv_sc16q11_select() {
     return NULL;
 }
 
-static void starch_iqdata_conv_sc16q11_dispatch ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5, double * arg6 ) {
+static void starch_iqdata_conv_sc16q11_dispatch ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5 ) {
     starch_iqdata_conv_sc16q11_regentry *entry = starch_iqdata_conv_sc16q11_select();
     if (!entry)
         abort();
 
     starch_iqdata_conv_sc16q11 = entry->callable;
-    starch_iqdata_conv_sc16q11 ( arg0, arg1, arg2, arg3, arg4, arg5, arg6 );
+    starch_iqdata_conv_sc16q11 ( arg0, arg1, arg2, arg3, arg4, arg5 );
 }
 
 starch_iqdata_conv_sc16q11_ptr starch_iqdata_conv_sc16q11 = starch_iqdata_conv_sc16q11_dispatch;
@@ -422,13 +422,13 @@ starch_iqdata_conv_uc8_regentry * starch_iqdata_conv_uc8_select() {
     return NULL;
 }
 
-static void starch_iqdata_conv_uc8_dispatch ( const uc8_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5, double * arg6 ) {
+static void starch_iqdata_conv_uc8_dispatch ( const uc8_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5 ) {
     starch_iqdata_conv_uc8_regentry *entry = starch_iqdata_conv_uc8_select();
     if (!entry)
         abort();
 
     starch_iqdata_conv_uc8 = entry->callable;
-    starch_iqdata_conv_uc8 ( arg0, arg1, arg2, arg3, arg4, arg5, arg6 );
+    starch_iqdata_conv_uc8 ( arg0, arg1, arg2, arg3, arg4, arg5 );
 }
 
 starch_iqdata_conv_uc8_ptr starch_iqdata_conv_uc8 = starch_iqdata_conv_uc8_dispatch;

@@ -51,27 +51,6 @@ static inline __attribute__((always_inline)) uint8_t getlog_neon(const int8x8_t 
     return demod_log8(vget_lane_u32(sqr, 0) + vget_lane_u32(sqr, 1));
 }
 
-// Exact floor(sqrt(x)) for x < 2^31, same result as demod_isqrt()
-static inline __attribute__((always_inline))
-uint32x4_t isqrt_u32x4_neon(const uint32x4_t x)
-{
-    const float32x4_t f = vcvtq_f32_u32(x);
-#ifdef __aarch64__
-    // sqrt is correctly rounded, so after adding 2^-6 truncation is exact or one too large
-    const uint32x4_t q = vcvtq_u32_f32(vaddq_f32(vsqrtq_f32(f), vdupq_n_f32(1.0f / 64)));
-    return vaddq_u32(q, vcgtq_u32(vmulq_u32(q, q), x));
-#else
-    // Reciprocal square root estimate + one Newton step: within one either way
-    // (worst error 0.57 for x < 2^31)
-    float32x4_t r = vrsqrteq_f32(f);
-    r = vmulq_f32(vrsqrtsq_f32(vmulq_f32(f, r), r), r);
-    uint32x4_t q = vcvtq_u32_f32(vmulq_f32(f, r));       // x = 0 gives NaN, converted to 0
-    q = vaddq_u32(q, vcgtq_u32(vmulq_u32(q, q), x));     // too large: -1
-    const uint32x4_t q1 = vaddq_u32(q, vdupq_n_u32(1));
-    return vsubq_u32(q, vcleq_u32(vmulq_u32(q1, q1), x)); // too small: +1
-#endif
-}
-
 // demod_log8() of 4 filter outputs already rounded by UPSAMPLE_SHIFT, as bits >> 16 of the
 // float of P + 1; log8_u8x8_neon() finishes 8 of them
 static inline __attribute__((always_inline))
@@ -467,7 +446,7 @@ static inline __attribute__((always_inline)) iq16x16_neon_t iqconv_load_sc16q11_
 // of (raw - corr) is sum(raw) - 16 * corr, so the serial part is just a few ops.
 static inline __attribute__((always_inline))
 void iqconv_block_neon(const iq16x16_neon_t r, int16_t * restrict out, int32x2_t *off,
-                       uint64x2_t *acc_level, uint64x2_t *acc_power)
+                       uint64x2_t *acc_power)
 {
     const int32x2_t corr = vrshr_n_s32(*off, IQ_DC_SHIFT);              // (off + 8192) >> 14
     const int32x2_t sums = hsum2_s32x4_neon(vpaddlq_s16(vaddq_s16(r.i[0], r.i[1])),
@@ -478,7 +457,7 @@ void iqconv_block_neon(const iq16x16_neon_t r, int16_t * restrict out, int32x2_t
     const int16x8_t ci = vdupq_lane_s16(c16, 0);
     const int16x8_t cq = vdupq_lane_s16(c16, 1);
 
-    uint32x4_t level = vdupq_n_u32(0), power = vdupq_n_u32(0);
+    uint32x4_t power = vdupq_n_u32(0);
     for (int h = 0; h < 2; ++h) {
         int16x8x2_t x;
         x.val[0] = clamp12_s16x8_neon(vsubq_s16(r.i[h], ci));
@@ -490,49 +469,45 @@ void iqconv_block_neon(const iq16x16_neon_t r, int16_t * restrict out, int32x2_t
         const uint32x4_t m1 = vreinterpretq_u32_s32(
             vmlal_s16(vmull_s16(vget_high_s16(x.val[0]), vget_high_s16(x.val[0])), vget_high_s16(x.val[1]), vget_high_s16(x.val[1])));
         power = vaddq_u32(power, vaddq_u32(m0, m1));
-        level = vaddq_u32(level, vaddq_u32(isqrt_u32x4_neon(vshlq_n_u32(m0, IQ_LEVEL_SHIFT)),
-                                           isqrt_u32x4_neon(vshlq_n_u32(m1, IQ_LEVEL_SHIFT))));
     }
 
-    *acc_level = vpadalq_u32(*acc_level, level);
     *acc_power = vpadalq_u32(*acc_power, power);
 }
 
 #define IQDATA_CONV_NEON_BODY(fmt)                                                            \
     int16_t * restrict out = (int16_t *) out_u;                                               \
     int32x2_t off = vld1_s32(dc_in);                                                      \
-    uint64x2_t acc_level = vdupq_n_u64(0), acc_power = vdupq_n_u64(0);                        \
+    uint64x2_t acc_power = vdupq_n_u64(0);                                                    \
     unsigned n = 0;                                                                           \
                                                                                               \
     for (; n + IQ_DC_BLOCK <= len; n += IQ_DC_BLOCK)                                          \
-        iqconv_block_neon(iqconv_load_##fmt##_neon(in + n), out + 2 * n, &off, &acc_level, &acc_power); \
+        iqconv_block_neon(iqconv_load_##fmt##_neon(in + n), out + 2 * n, &off, &acc_power);       \
                                                                                               \
     vst1_s32(dc_out, off);                                                                 \
-    uint64_t sum_level = vgetq_lane_u64(acc_level, 0) + vgetq_lane_u64(acc_level, 1);         \
     uint64_t sum_power = vgetq_lane_u64(acc_power, 0) + vgetq_lane_u64(acc_power, 1);         \
                                                                                               \
     if (n < len) {                                                                            \
         int16_t raw[2 * IQ_DC_BLOCK];                                                         \
         iqconv_raw_##fmt(in + n, raw, len - n);                                               \
-        iqconv_dc_block(raw, out + 2 * n, len - n, dc_out, &sum_level, &sum_power);        \
+        iqconv_dc_block(raw, out + 2 * n, len - n, dc_out, &sum_power);                    \
     }                                                                                         \
                                                                                               \
-    iqconv_stats(sum_level, sum_power, len, out_level, out_power);
+    iqconv_stats(sum_power, len, out_power);
 
 void STARCH_IMPL(iqdata_conv_uc8, neon) (const uc8_t * restrict in, uint16_t * restrict out_u, unsigned len,
-                                         const int32_t *dc_in, int32_t *dc_out, double *out_level, double *out_power)
+                                         const int32_t *dc_in, int32_t *dc_out, double *out_power)
 {
     IQDATA_CONV_NEON_BODY(uc8)
 }
 
 void STARCH_IMPL(iqdata_conv_sc16, neon) (const sc16_t * restrict in, uint16_t * restrict out_u, unsigned len,
-                                          const int32_t *dc_in, int32_t *dc_out, double *out_level, double *out_power)
+                                          const int32_t *dc_in, int32_t *dc_out, double *out_power)
 {
     IQDATA_CONV_NEON_BODY(sc16)
 }
 
 void STARCH_IMPL(iqdata_conv_sc16q11, neon) (const sc16_t * restrict in, uint16_t * restrict out_u, unsigned len,
-                                             const int32_t *dc_in, int32_t *dc_out, double *out_level, double *out_power)
+                                             const int32_t *dc_in, int32_t *dc_out, double *out_power)
 {
     IQDATA_CONV_NEON_BODY(sc16q11)
 }
