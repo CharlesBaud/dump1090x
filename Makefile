@@ -192,6 +192,10 @@ ALL_CCFLAGS := $(CPPFLAGS) $(DUMP1090_CPPFLAGS) $(CFLAGS) $(DUMP1090_CFLAGS)
 STARCH_COMPILE := $(CC) $(ALL_CCFLAGS) -c
 include dsp/generated/makefile.$(STARCH_MIX)
 
+# The generated rules don't list the headers the kernels include, so a change to
+# dsp/helpers/*.h would leave old kernel code in the build
+$(STARCH_OBJS) $(STARCH_BENCHMARK_OBJ): $(wildcard dsp/helpers/*.h)
+
 showconfig:
 	@echo "Building with:" >&2
 	@echo "  Version string:   $(DUMP1090_VERSION)" >&2
