@@ -108,53 +108,46 @@ uint16x4_t getlog4_x2_neon(int32x4_t si2, int32x4_t sq2)
     return log4_rounded_neon(vrshrq_n_s32(si2, UPSAMPLE_SHIFT + 1), vrshrq_n_s32(sq2, UPSAMPLE_SHIFT + 1));
 }
 
-// sum over k = 0..3 of x[k] * c[k], 8 windows -> lo and hi halves
-#define MAC4(x, c, lo, hi)                                                  \
-    do {                                                                    \
-        lo = vmull_lane_s16(vget_low_s16((x)[0]), c, 0);                    \
-        hi = vmull_lane_s16(vget_high_s16((x)[0]), c, 0);                   \
-        lo = vmlal_lane_s16(lo, vget_low_s16((x)[1]), c, 1);                \
-        hi = vmlal_lane_s16(hi, vget_high_s16((x)[1]), c, 1);               \
-        lo = vmlal_lane_s16(lo, vget_low_s16((x)[2]), c, 2);                \
-        hi = vmlal_lane_s16(hi, vget_high_s16((x)[2]), c, 2);               \
-        lo = vmlal_lane_s16(lo, vget_low_s16((x)[3]), c, 3);                \
-        hi = vmlal_lane_s16(hi, vget_high_s16((x)[3]), c, 3);               \
-    } while (0)
-
-// All 5 phases for 8 consecutive windows using the mirror symmetry (see demod2400x_coeffs.h);
-// s[k] = I/Q at window + k, pc/mc from upsample_mirror_coeffs()
+// All 5 phases for 4 windows using the mirror symmetry (see demod2400x_coeffs.h), one pair
+// of mirrored phases per pass with each tap's sum and difference made as it is used. Doing 8
+// windows at once needs more registers than ARMv7 has and spills to the stack; this way is
+// faster on AArch64 too (NOTES-demod2400x.md). p = I/Q of the first window; pc/mc from
+// upsample_mirror_coeffs(); c, 4 - c = the phases (c = 2: one)
 static inline __attribute__((always_inline))
-void upsample_mirror8_neon(const int16x8x2_t * restrict s, const int16x4_t * restrict pc,
-                           const int16x4_t * restrict mc, uint8x8_t * restrict ph)
+void upsample_pair4_neon(const int16_t * restrict p, int16x4_t pc, int16x4_t mc, int c,
+                         uint16x4_t * restrict out)
 {
-    int16x8_t ui[4], vi[4], uq[4], vq[4];
-    for (int k = 0; k < 4; k++) {
-        ui[k] = vaddq_s16(s[k].val[0], s[7 - k].val[0]);
-        vi[k] = vsubq_s16(s[k].val[0], s[7 - k].val[0]);
-        uq[k] = vaddq_s16(s[k].val[1], s[7 - k].val[1]);
-        vq[k] = vsubq_s16(s[k].val[1], s[7 - k].val[1]);
+    int32x4_t pi, pq, mi, mq;
+#define PAIR_TAP(k)                                                                     \
+    do {                                                                                \
+        const int16x4x2_t x = vld2_s16(p + 2 * (k)), y = vld2_s16(p + 2 * (7 - (k)));   \
+        const int16x4_t ui = vadd_s16(x.val[0], y.val[0]), uq = vadd_s16(x.val[1], y.val[1]); \
+        pi = (k) ? vmlal_lane_s16(pi, ui, pc, k) : vmull_lane_s16(ui, pc, 0);           \
+        pq = (k) ? vmlal_lane_s16(pq, uq, pc, k) : vmull_lane_s16(uq, pc, 0);           \
+        if (c != 2) {                                                                   \
+            const int16x4_t vi = vsub_s16(x.val[0], y.val[0]), vq = vsub_s16(x.val[1], y.val[1]); \
+            mi = (k) ? vmlal_lane_s16(mi, vi, mc, k) : vmull_lane_s16(vi, mc, 0);       \
+            mq = (k) ? vmlal_lane_s16(mq, vq, mc, k) : vmull_lane_s16(vq, mc, 0);       \
+        }                                                                               \
+    } while (0)
+    PAIR_TAP(0); PAIR_TAP(1); PAIR_TAP(2); PAIR_TAP(3);
+#undef PAIR_TAP
+    if (c == 2) {
+        out[2] = getlog4_x2_neon(pi, pq);
+    } else {
+        out[c] = getlog4_x2_neon(vaddq_s32(pi, mi), vaddq_s32(pq, mq));
+        out[4 - c] = getlog4_x2_neon(vsubq_s32(pi, mi), vsubq_s32(pq, mq));
     }
-
-    int32x4_t pi_lo, pi_hi, pq_lo, pq_hi, mi_lo, mi_hi, mq_lo, mq_hi;
-
-    // Phases 0 and 4, then 1 and 3
-    for (int c = 0; c < 2; c++) {
-        MAC4(ui, pc[c], pi_lo, pi_hi);
-        MAC4(uq, pc[c], pq_lo, pq_hi);
-        MAC4(vi, mc[c], mi_lo, mi_hi);
-        MAC4(vq, mc[c], mq_lo, mq_hi);
-        ph[c] = log8_u8x8_neon(getlog4_x2_neon(vaddq_s32(pi_lo, mi_lo), vaddq_s32(pq_lo, mq_lo)),
-                               getlog4_x2_neon(vaddq_s32(pi_hi, mi_hi), vaddq_s32(pq_hi, mq_hi)));
-        ph[4 - c] = log8_u8x8_neon(getlog4_x2_neon(vsubq_s32(pi_lo, mi_lo), vsubq_s32(pq_lo, mq_lo)),
-                                   getlog4_x2_neon(vsubq_s32(pi_hi, mi_hi), vsubq_s32(pq_hi, mq_hi)));
-    }
-
-    // Phase 2 (symmetric)
-    MAC4(ui, pc[2], pi_lo, pi_hi);
-    MAC4(uq, pc[2], pq_lo, pq_hi);
-    ph[2] = log8_u8x8_neon(getlog4_x2_neon(pi_lo, pq_lo), getlog4_x2_neon(pi_hi, pq_hi));
 }
-#undef MAC4
+
+// All 5 phases for 4 windows, out[c] = phase c as getlog4_x2_neon() gives it
+static inline __attribute__((always_inline))
+void upsample_mirror4_neon(const int16_t * restrict p, const int16x4_t * restrict pc,
+                           const int16x4_t * restrict mc, uint16x4_t * restrict out)
+{
+    for (int c = 0; c < 3; c++)
+        upsample_pair4_neon(p, pc[c], mc[c], c, out);
+}
 
 #ifdef __aarch64__
 // out[5*w + c] = ph[c][w], w = 0..7: bytes 8c + w of { ph[0] ph[1], ph[2] ph[3], ph[4] }
@@ -209,13 +202,16 @@ static inline __attribute__((always_inline))
 void upsample8_neon(const int16_t * restrict p, int mirrored, const int16x4_t * restrict pc,
                     const int16x4_t * restrict mc, uint8x8_t * restrict ph)
 {
-    int16x8x2_t s[8];
-    for (int k = 0; k < 8; k++)
-        s[k] = vld2q_s16(p + 2 * k);
-
     if (mirrored) {
-        upsample_mirror8_neon(s, pc, mc, ph);
+        uint16x4_t lo[5], hi[5];
+        upsample_mirror4_neon(p, pc, mc, lo);           // windows 0-3
+        upsample_mirror4_neon(p + 8, pc, mc, hi);       // windows 4-7
+        for (int c = 0; c < 5; c++)
+            ph[c] = log8_u8x8_neon(lo[c], hi[c]);
     } else {
+        int16x8x2_t s[8];
+        for (int k = 0; k < 8; k++)
+            s[k] = vld2q_s16(p + 2 * k);
         for (int c = 0; c < 5; c++)
             ph[c] = upsample_phase8_neon(s, upsample_coeffs[c]);
     }
@@ -223,7 +219,11 @@ void upsample8_neon(const int16_t * restrict p, int mirrored, const int16x4_t * 
 
 #define UPSAMPLE_BLOCK 48 // Windows per block, multiple of 48: 5*48 outputs = 40 per phase
 
-// Upsample
+// Upsample. GCC's scheduling before register allocation is off for this function: it moves
+// loads early, which keeps more values live and spills them (on ARMv7 it more than doubles
+// the stack traffic of the loop). Off, the upsampler is 4-12% faster on a Pi 3, 4 and 5
+// (NOTES-demod2400x.md); other kernels are faster with it, so it is not a file-wide flag
+__attribute__((optimize("no-schedule-insns")))
 int STARCH_IMPL(upsample12, neon) (const int16_t * restrict in, int len, uint8_t * restrict oo)
 {
    if (len < 8) return 0;
