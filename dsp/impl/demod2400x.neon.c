@@ -222,8 +222,11 @@ void upsample8_neon(const int16_t * restrict p, int mirrored, const int16x4_t * 
 // Upsample. GCC's scheduling before register allocation is off for this function: it moves
 // loads early, which keeps more values live and spills them (on ARMv7 it more than doubles
 // the stack traffic of the loop). Off, the upsampler is 4-12% faster on a Pi 3, 4 and 5
-// (NOTES-demod2400x.md); other kernels are faster with it, so it is not a file-wide flag
+// (NOTES-demod2400x.md); other kernels are faster with it, so it is not a file-wide flag.
+// Clang has no optimize attribute (it warns, which -Werror makes an error), so GCC only
+#if defined(__GNUC__) && !defined(__clang__)
 __attribute__((optimize("no-schedule-insns")))
+#endif
 int STARCH_IMPL(upsample12, neon) (const int16_t * restrict in, int len, uint8_t * restrict oo)
 {
    if (len < 8) return 0;
