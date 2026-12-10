@@ -107,9 +107,9 @@ static uint32_t costCeiling(int n)
 // equations in n unknowns. Elimination gives one solution and the null space (the sets
 // whose syndromes cancel), so the valid sets are that solution XOR each combination of
 // null-space sets: 2^nnull of them, nearly always 1 to 4. The idea of solving for the
-// error pattern by GF(2) elimination is from Stream1090's erasure repair (Martin
-// Gronemann, https://github.com/mgrone/stream1090); the null-space enumeration keeps
-// this repair's cost and margin checks
+// error pattern by GF(2) elimination is from Stream1090's erasure repair (Enrico
+// Lorenzoni, pull request #24 to Martin Gronemann's https://github.com/mgrone/stream1090);
+// the null-space enumeration keeps this repair's cost and margin checks
 #define GF2_MAX_NULL 6
 struct flipTable {
     const uint32_t *key;                    // the bits, as cost << 8 | bit

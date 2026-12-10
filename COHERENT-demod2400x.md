@@ -204,7 +204,8 @@ reliable ones:
   elimination of the bits' syndromes, once per frame, gives one solution and the
   null space (the combinations whose syndromes cancel, usually none or one or
   two), so every valid combination is found without trying the 55,454 of up to 5
-  (the idea is from Stream1090's erasure repair, github.com/mgrone/stream1090);
+  (the idea is from Stream1090's erasure repair by Enrico Lorenzoni, pull request
+  #24 to github.com/mgrone/stream1090);
 * the cheapest one (smallest sum of flipped reliabilities) that gives a DF17/18
   with a correct CRC wins.
 
