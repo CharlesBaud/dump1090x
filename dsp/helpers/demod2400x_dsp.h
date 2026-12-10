@@ -34,11 +34,12 @@
 // min(|p[2k] - p[2k+1]|, DECODE_BITS_CAP) (log power ratio of the two chips), scaled to
 // roughly the old magnitude contrast, 256 * |a - b| / (a + b), for contrasts up to about
 // 0.4, capped at 256. The cap (4 octaves of power) keeps noise chips, whose log has a long
-// tail, from inflating the quality of weak frames. nbytes <= 2048.
+// tail, from inflating the quality of weak frames. nbytes <= 2048, so 11 * sum < 2^23 and
+// 32 bits are enough (a 64-bit divide is a slow library call on 32-bit ARM).
 #define DECODE_BITS_MAX_BYTES 2048
 #define DECODE_BITS_CAP 32
 #define DECODE_BITS_QUALITY(sum, nbytes) \
-    ((nbytes) ? MIN(256u, (unsigned) ((11 * (uint64_t) (sum)) / (16 * (uint64_t) (nbytes)))) : 0u)
+    ((nbytes) ? MIN(256u, (11u * (uint32_t) (sum)) / (16u * (uint32_t) (nbytes))) : 0u)
 
 // Preamble metric: (12 L(minp) - sum of L over the 12 gaps) / 2, clamped to 0..255, minp
 // the smallest of the 4 pulses: 6 (L(minp) - mean L(gap)), the smallest pulse against the

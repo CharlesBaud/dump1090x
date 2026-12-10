@@ -186,14 +186,20 @@ static inline void coh_steps(int k, int f, int16_t *rbr, int16_t *rbi, int16_t *
 
 // rho2 = |h|^2 / (56 sum |c|^2) over a half in 1/1024; e2 holds sum |c >> 4|^2, so
 // rho2 = 2^8 |h>>8|^2 / (56 e2) (|h| < 2^21, |h>>8|^2 < 2^27)
+//
+// The divide is done in double: a 64-bit integer divide is a slow library call on 32-bit
+// ARM, while VFP divides doubles in hardware. It is exact: both operands are integers below
+// 2^53 (a = h2 << 18 < 2^46, b = 56 e2 < 2^38), and when a / b falls short of an integer n
+// it does so by at least 1 / b, relatively at least 1 / a > 2^-46, far more than a double's
+// rounding (2^-53), so the rounded quotient never reaches n and truncating it gives a / b.
 static inline uint32_t coh_rho2(int32_t hre, int32_t him, uint32_t e2)
 {
     if (!e2)
         return 0;
     const int32_t hr = hre >> 8, hi = him >> 8;
     const uint64_t h2 = (uint64_t) ((uint32_t) (hr * hr) + (uint32_t) (hi * hi));
-    const uint64_t r = (h2 << 18) / ((uint64_t) COH_HALF * e2);
-    return r > 0xffffffffU ? 0xffffffffU : (uint32_t) r;
+    const double r = (double) (h2 << 18) / ((double) COH_HALF * e2);
+    return r >= 4294967295.0 ? 0xffffffffU : (uint32_t) r;
 }
 
 // Channel for slicing: h scaled below 2^15 (clamped to +-32767)
