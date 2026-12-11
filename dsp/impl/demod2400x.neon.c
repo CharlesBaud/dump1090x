@@ -205,13 +205,18 @@ void upsample8_neon(const int16_t * restrict p, int mirrored, const int16x4_t * 
 }
 
 #if defined(__arm__)
-// ARMv7 (32-bit): the mirrored step in assembly, as upsample8_neon() then
-// interleave5_u8x8_neon(): out[5 * w + phase] for the 8 windows at p[2 * (0..14)].
+// ARMv7 (32-bit): 3 mirrored steps in assembly, each as upsample8_neon() then
+// interleave5_u8x8_neon(): out[5 * w + phase] for the 24 windows at p[2 * (0..30)], reading
+// p[2 * (0..31)]. p must be 8-byte aligned.
 // The compilers' NEON code waits on results that the in-order Cortex-A53 (Pi 3) can't hide;
-// this order is made by sim/upsample_armv7_asm.py from costs measured on a Pi 3B, and the
-// 5 phases are put in order by table lookup (vtbl) rather than transposes (vtrn, 3 cycles
+// this order is made by sim/upsample_armv7_asm.py from costs measured on a Pi 3B
+// (sim/a53_model.py). Each group of 4 windows loads its 12 samples with 2 aligned loads and
+// makes the shifted taps with vext (a load at a 4-byte offset costs twice an aligned one);
+// the 5 phases are put in order by table lookup (vtbl) rather than transposes (vtrn, 3 cycles
 // each on the A53). NOTES-demod2400x.md has the timings.
 // tab: pc0 mc0 pc1 mc1 pc2 (4 int16 each, 8-byte aligned)
+// The asm rounds each filter output to 16 bits (vrshrn, which wraps rather than saturates)
+_Static_assert(UPSAMPLE_MAX_COMPONENT <= 32767, "upsampler component may not fit in 16 bits");
 
 // Interleave indices: byte 5 * w + phase from the table B 0|4, B 2|A 2, B 1|3, A 0|4
 // (A = windows 0-3, B = 4-7, lanes 0-3 | 4-7 of each register); 32 + i = byte i of A 1|3
@@ -220,15 +225,15 @@ static const uint8_t upsample_ilv5[40] __attribute__((aligned(8))) = {
     0, 16, 8, 20, 4, 1, 17, 9, 21, 5, 2, 18, 10, 22, 6, 3, 19, 11, 23, 7 };
 
 static inline __attribute__((always_inline))
-void upsample8_armv7(const int16_t * p, const int16_t * tab, uint8_t * out)
+void upsample24_armv7(const int16_t * p, const int16_t * tab, uint8_t * out)
 {
-    const int16_t *a = p;               // x[k] of window 0, stepped forward
-    const int16_t *b = p + 14;          // x[7] of window 0, stepped backward
-    const uint8_t *idx = upsample_ilv5;
+    const int16_t *pa = p;              // windows 0-3 of each step: samples 0-11
+    const int16_t *pb = p + 8;          // windows 4-7: samples 4-15
+    const uint8_t *idx = upsample_ilv5, *idx2 = upsample_ilv5 + 32;
     __asm__ volatile(
 #include "dsp/helpers/demod2400x_upsample_armv7.h"
-        : [a] "+r" (a), [b] "+r" (b), [o] "+r" (out), [idx] "+r" (idx)
-        : [tab] "r" (tab), [four] "r" (4), [m4] "r" (-4)
+        : [pa] "+r" (pa), [pb] "+r" (pb), [o] "+r" (out)
+        : [tab] "r" (tab), [idx] "r" (idx), [idx2] "r" (idx2)
         : "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7",
           "d8", "d9", "d10", "d11", "d12", "d13", "d14", "d15",
           "d16", "d17", "d18", "d19", "d20", "d21", "d22", "d23",
@@ -291,13 +296,21 @@ int STARCH_IMPL(upsample12, neon) (const int16_t * restrict in, int len, uint8_t
 
    // 8 windows at a time for each phase, a block at a time so the outputs
    // can be put in order then split into the 6 phases with vector loads/stores
-   for (; n + UPSAMPLE_BLOCK <= nw; n += UPSAMPLE_BLOCK) {
+#if defined(__arm__)
+   // The asm reads one sample past its last window, so whole blocks only while one more
+   // window follows; and it needs in 8-byte aligned (malloc/calloc buffers are)
+   const int use_asm = mirrored && !((uintptr_t) in & 7);
+   const int nblk = use_asm ? nw - 1 : nw;
+#else
+   const int nblk = nw;
+#endif
+   for (; n + UPSAMPLE_BLOCK <= nblk; n += UPSAMPLE_BLOCK) {
        uint8_t tmp[5 * UPSAMPLE_BLOCK + 8] __attribute__((aligned(16))); // tmp[o - 5*n]
 
 #if defined(__arm__)
-       if (mirrored)
-           for (int w = 0; w < UPSAMPLE_BLOCK; w += 8)
-               upsample8_armv7(in + 2 * (n + w), pmc_asm[0], tmp + 5 * w);
+       if (use_asm)
+           for (int w = 0; w < UPSAMPLE_BLOCK; w += 24)
+               upsample24_armv7(in + 2 * (n + w), pmc_asm[0], tmp + 5 * w);
        else
 #endif
        for (int w = 0; w < UPSAMPLE_BLOCK; w += 8) {

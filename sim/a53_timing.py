@@ -6,7 +6,8 @@
 #   ldu_*   a load, g independent multiply-accumulates, then a use of the loaded data
 #   rtu_*   a producer, g independent multiply-accumulates, then an add reading its result
 #   thr_vld1_* / thr_vst1_*  alignment, cache-line crossing and post-increment
-#   (ARMv7) D-register pairing, vtrn/vzip/vuzp, vtbl/vtbx, vldm and 4-register vld1/vst1
+#   (ARMv7) D-register pairing, vtrn/vzip/vuzp/vext, vtbl/vtbx, vldm and 4-register vld1/vst1,
+#   narrowing shifts, vld2 aligned / at a 4-byte offset / post-incremented
 import sys
 N = 64
 A32 = {
@@ -128,6 +129,25 @@ def raw_tests(a64):
         T.append(('thr_vldm5', ['vldm %[p], {d0-d4}']))
         T.append(('thr_vld1_4d', ['vld1.16 {d0-d3}, [%[p]]']))
         T.append(('thr_vst1_4d', ['vst1.8 {d0-d3}, [%[q]]!']))
+        T.append(('thr_vzip16_d', ['vzip.16 d%d, d%d' % (2 * i, 2 * i + 1) for i in range(4)]))
+        T.append(('thr_vzip32_d', ['vzip.32 d%d, d%d' % (2 * i, 2 * i + 1) for i in range(4)]))
+        T.append(('thr_vtbl2', ['vtbl.8 d%d, {d16-d17}, d20' % i for i in range(8)]))
+        T.append(('thr_vtbl3', ['vtbl.8 d%d, {d16-d18}, d20' % i for i in range(8)]))
+        T.append(('thr_vext16_d', ['vext.16 d%d, d16, d17, #3' % i for i in range(8)]))
+        T.append(('thr_vaddhn', ['vaddhn.i32 d%d, q8, q9' % i for i in range(8)]))
+        T.append(('thr_vrshrn', ['vrshrn.i32 d%d, q8, #5' % i for i in range(8)]))
+        T.append(('thr_vshrn16', ['vshrn.i16 d%d, q8, #4' % i for i in range(8)]))
+        T.append(('thr_vmovn', ['vmovn.i16 d%d, q8' % i for i in range(8)]))
+        T.append(('thr_vqdmlal', ['vqdmlal.s16 q%d, d16, d17' % i for i in range(7)]))
+        T.append(('lat_vrshrn', ['vrshrn.i32 d16, q8, #5']))         # d16 is part of q8: a true chain
+        T.append(('lat_vshrn32', ['vshrn.i32 d16, q8, #16']))
+        T.append(('lat_vmlal16_acc', ['vmlal.s16 q2, d0, d1']))
+        # loads: 8-byte aligned or not ([m] = buf + 4), 4-register vld2, post-increment chains
+        T.append(('thr_vld2_al', ['vld2.16 {d8, d9}, [%[p]]']))
+        T.append(('thr_vld2_off4', ['vld2.16 {d8, d9}, [%[m]]']))
+        T.append(('thr_vld2q_al', ['vld2.16 {d8-d11}, [%[p]]']))
+        T.append(('thr_vld2q_off4', ['vld2.16 {d8-d11}, [%[m]]']))
+        T.append(('thr_vld2_postinc', ['vld2.16 {d8, d9}, [%[q]]!']))
         T.append(('thr_vcvt_vmull', ['vcvt.f32.u32 q%d, q%d' % (9 + i // 2, 9 + i // 2) if i % 2 == 0 else
                                      'vmull.s16 q%d, d16, d0[1]' % (4 + i // 2) for i in range(8)]))
     T.append(('thr_vld1_unaligned_crossline', [ldu]))
@@ -164,7 +184,7 @@ def emit(a64):
         L.append('static const int n_%s = %d;' % (name, len(b)))
         L.append('static void t_%s(long it) { for (long i = 0; i < it; i++) { uint8_t *q = big; __asm__ volatile(' % name)
         L += ['    "%s\\n\\t"' % s for s in b]
-        L.append('    : [q] "+r" (q) : [p] "r" (buf), [u] "r" ((char *) buf + 60), [s] "r" ((long) 48) : %s, "memory"); } }' % clob)
+        L.append('    : [q] "+r" (q) : [p] "r" (buf), [u] "r" ((char *) buf + 60), [m] "r" ((char *) buf + 4), [s] "r" ((long) 48) : %s, "memory"); } }' % clob)
     tests += [(n, None, None) for n, _ in raws]
     L.append('int main(int argc, char **argv) { if (argc < 3) { puts("tests:");')
     rawn = {n: max(1, N // len(b)) * len(b) for n, b in raws}
