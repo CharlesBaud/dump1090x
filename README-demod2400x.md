@@ -15,6 +15,18 @@ be switched off when running:
   coherent or the magnitude bits) and the weak-bit repair of address/parity
   replies.
 
+For experiments, `--upsample-shape g` changes the upsampler's response: the
+taps are fitted at start-up to a gain of g at 1 MHz relative to DC (a Gaussian
+roll-off, g^(f^2) with f in MHz). The default, 1.0, is the built-in flat table
+and the default code paths; below 1 is softer (less noise in, slower pulse
+edges), above 1 sharper, up to 1.03 (the taps must fit in int8). The same fit
+in Python is `sim/ls_coeffs.py 1.0 128 g`. Each kernel keeps its built-in
+code unchanged and runs a second copy of its loop for these taps.
+The receiver's own filter can be changed as well: on an RTL-SDR,
+`--rtlsdr-bandwidth` sets the tuner bandwidth (see "RTL-SDR tuner bandwidth"
+below). The option came out of testing the I/Q low-pass filter in Martin
+Gronemann's Stream1090 (`-q`); the taps here are dump1090x's own fit.
+
 In outline:
 
 * DC removal and conversion to 12-bit I/Q in the input converter, so the

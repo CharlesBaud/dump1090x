@@ -45,8 +45,10 @@ static inline uint8_t getlog_generic(
 }
 
 
-// Upsample
-int STARCH_IMPL(upsample12, generic) (const int16_t * restrict in, int len, uint8_t * restrict oo)
+// Upsample with taps cf. Inlined twice, below: with the built-in constant taps (which the
+// compiler can fold into the multiplies) and with the --upsample-shape taps.
+static inline __attribute__((always_inline))
+int upsample12_generic_loop(const int16_t * restrict in, int len, uint8_t * restrict oo, const int8_t (*cf)[8])
 {
     if (len < 8)
         return 0;
@@ -70,19 +72,19 @@ int STARCH_IMPL(upsample12, generic) (const int16_t * restrict in, int len, uint
 
     while (1) {
 
-        oo[bpos] = getlog_generic(upsample_coeffs[0], ii, qq);
+        oo[bpos] = getlog_generic(cf[0], ii, qq);
         if ((bpos += stride) >= stride6) bpos -= stride6 - 1;
 
-        oo[bpos] = getlog_generic(upsample_coeffs[1], ii, qq);
+        oo[bpos] = getlog_generic(cf[1], ii, qq);
         if ((bpos += stride) >= stride6) bpos -= stride6 - 1;
 
-        oo[bpos] = getlog_generic(upsample_coeffs[2], ii, qq);
+        oo[bpos] = getlog_generic(cf[2], ii, qq);
         if ((bpos += stride) >= stride6) bpos -= stride6 - 1;
 
-        oo[bpos] = getlog_generic(upsample_coeffs[3], ii, qq);
+        oo[bpos] = getlog_generic(cf[3], ii, qq);
         if ((bpos += stride) >= stride6) bpos -= stride6 - 1;
 
-        oo[bpos] = getlog_generic(upsample_coeffs[4], ii, qq);
+        oo[bpos] = getlog_generic(cf[4], ii, qq);
         if ((bpos += stride) >= stride6) bpos -= stride6 - 1;
 
         if (len == 0)
@@ -102,6 +104,21 @@ int STARCH_IMPL(upsample12, generic) (const int16_t * restrict in, int len, uint
     }
 
     return nt;
+}
+
+// The --upsample-shape copy, in its own function so that the default one below is compiled
+// on its own, as before (inlined into one function, the two copies change each other's code)
+static __attribute__((noinline))
+int upsample12_generic_taps(const int16_t * restrict in, int len, uint8_t * restrict oo)
+{
+    return upsample12_generic_loop(in, len, oo, (const int8_t (*)[8]) upsample_taps);
+}
+
+int STARCH_IMPL(upsample12, generic) (const int16_t * restrict in, int len, uint8_t * restrict oo)
+{
+    if (__builtin_expect(upsample_taps_custom, 0))
+        return upsample12_generic_taps(in, len, oo);
+    return upsample12_generic_loop(in, len, oo, upsample_coeffs);
 }
 
 

@@ -186,8 +186,8 @@ void interleave5_u8x8_neon(const uint8x8_t * restrict ph, uint8_t * restrict out
 
 // All 5 phases for the 8 windows at in[2 * (0..14)]
 static inline __attribute__((always_inline))
-void upsample8_neon(const int16_t * restrict p, int mirrored, const int16x4_t * restrict pc,
-                    const int16x4_t * restrict mc, uint8x8_t * restrict ph)
+void upsample8_neon(const int16_t * restrict p, int mirrored, const int8_t (*cf)[8],
+                    const int16x4_t * restrict pc, const int16x4_t * restrict mc, uint8x8_t * restrict ph)
 {
     if (mirrored) {
         uint16x4_t lo[5], hi[5];
@@ -200,7 +200,7 @@ void upsample8_neon(const int16_t * restrict p, int mirrored, const int16x4_t * 
         for (int k = 0; k < 8; k++)
             s[k] = vld2q_s16(p + 2 * k);
         for (int c = 0; c < 5; c++)
-            ph[c] = upsample_phase8_neon(s, upsample_coeffs[c]);
+            ph[c] = upsample_phase8_neon(s, cf[c]);
     }
 }
 
@@ -243,16 +243,25 @@ void upsample24_armv7(const int16_t * p, const int16_t * tab, uint8_t * out)
 
 #define UPSAMPLE_BLOCK 48 // Windows per block, multiple of 48: 5*48 outputs = 40 per phase
 
-// Upsample. GCC's scheduling before register allocation is off for this function: it moves
-// loads early, which keeps more values live and spills them (on ARMv7 it more than doubles
-// the stack traffic of the loop). Off, the upsampler is 31% faster on a Pi 3B with AArch64,
-// and with ARMv7 (where the step is asm) 0.8% (NOTES-demod2400x.md); other kernels are
-// faster with it, so it is not a file-wide flag.
+// Upsample. GCC's scheduling before register allocation is off for the functions holding this
+// loop: it moves loads early, which keeps more values live and spills them (on ARMv7 it more
+// than doubles the stack traffic of the loop). Off, the upsampler is 31% faster on a Pi 3B with
+// AArch64, and with ARMv7 (where the step is asm) 0.8% (NOTES-demod2400x.md); other kernels
+// are faster with it, so it is not a file-wide flag. Inlined code is compiled with the flags of
+// the function it lands in, so the attribute goes on the two callers below, not on the loop.
 // Clang has no optimize attribute (it warns, which -Werror makes an error), so GCC only
 #if defined(__GNUC__) && !defined(__clang__)
-__attribute__((optimize("no-schedule-insns")))
+#define UPSAMPLE_NO_SCHED __attribute__((optimize("no-schedule-insns")))
+#else
+#define UPSAMPLE_NO_SCHED
 #endif
-int STARCH_IMPL(upsample12, neon) (const int16_t * restrict in, int len, uint8_t * restrict oo)
+
+// The upsampler loop for taps cf, with their mirrored sums and differences in pmc (pc0 pc1 pc2
+// mc0 mc1 mc2) and, for the ARMv7 asm, pmc_asm (pc0 mc0 pc1 mc1 pc2). Inlined twice, below:
+// with the built-in constant tables, and with the --upsample-shape tables.
+static inline __attribute__((always_inline))
+int upsample12_neon_loop(const int16_t * restrict in, int len, uint8_t * restrict oo,
+                         const int8_t (*cf)[8], const int16_t (*pmc)[4], const int16_t (*pmc_asm)[4])
 {
    if (len < 8) return 0;
 
@@ -262,32 +271,10 @@ int STARCH_IMPL(upsample12, neon) (const int16_t * restrict in, int len, uint8_t
    int n = 0;
 
    // Mirror-symmetric phases (see demod2400x_coeffs.h): half the multiplies
-   // The sums and differences as a constant table, not made at run time: the compiler can
-   // then reload them from it instead of saving them to the stack (ARMv7: 30 NEON spills
-   // in the loop instead of 41). Built from the table by the compiler (GCC 8 or later)
-   const int mirrored = upsample_coeffs_mirrored();
-#define PM(c, k) (int16_t) (upsample_coeffs[c][k] + upsample_coeffs[c][7 - k])
-#define MM(c, k) (int16_t) (upsample_coeffs[c][k] - upsample_coeffs[c][7 - k])
-   static const int16_t pmc[6][4] __attribute__((aligned(8))) = {
-       { PM(0, 0), PM(0, 1), PM(0, 2), PM(0, 3) },
-       { PM(1, 0), PM(1, 1), PM(1, 2), PM(1, 3) },
-       { PM(2, 0), PM(2, 1), PM(2, 2), PM(2, 3) },
-       { MM(0, 0), MM(0, 1), MM(0, 2), MM(0, 3) },
-       { MM(1, 0), MM(1, 1), MM(1, 2), MM(1, 3) },
-       { MM(2, 0), MM(2, 1), MM(2, 2), MM(2, 3) },
-   };
-#if defined(__arm__)
-   // The asm step's coefficients, in the order it loads them: pc0 mc0 pc1 mc1 pc2
-   static const int16_t pmc_asm[5][4] __attribute__((aligned(8))) = {
-       { PM(0, 0), PM(0, 1), PM(0, 2), PM(0, 3) },
-       { MM(0, 0), MM(0, 1), MM(0, 2), MM(0, 3) },
-       { PM(1, 0), PM(1, 1), PM(1, 2), PM(1, 3) },
-       { MM(1, 0), MM(1, 1), MM(1, 2), MM(1, 3) },
-       { PM(2, 0), PM(2, 1), PM(2, 2), PM(2, 3) },
-   };
+   const int mirrored = upsample_coeffs_mirrored(cf);
+#if !defined(__arm__)
+   (void) pmc_asm;
 #endif
-#undef PM
-#undef MM
    int16x4_t pc[3], mc[3];
    for (int c = 0; c < 3; c++) {
        pc[c] = vld1_s16(pmc[c]);
@@ -315,7 +302,7 @@ int STARCH_IMPL(upsample12, neon) (const int16_t * restrict in, int len, uint8_t
 #endif
        for (int w = 0; w < UPSAMPLE_BLOCK; w += 8) {
            uint8x8_t ph[5];
-           upsample8_neon(in + 2 * (n + w), mirrored, pc, mc, ph);
+           upsample8_neon(in + 2 * (n + w), mirrored, cf, pc, mc, ph);
            interleave5_u8x8_neon(ph, tmp + 5 * w);
        }
 
@@ -338,11 +325,53 @@ int STARCH_IMPL(upsample12, neon) (const int16_t * restrict in, int len, uint8_t
        const int16x8x2_t iq = vld2q_s16(in + 2 * n);
        for (int c = 0; c < 5; c++) {
            const int o = 5 * n + c;
-           oo[(o % 6) * stride + o / 6] = getlog_neon(vld1_s8(upsample_coeffs[c]), iq);
+           oo[(o % 6) * stride + o / 6] = getlog_neon(vld1_s8(cf[c]), iq);
        }
    }
 
    return nt;
+}
+
+// The --upsample-shape copy, in its own function so that the default one below is compiled
+// on its own, as before (inlined into one function, the two copies change each other's code)
+static UPSAMPLE_NO_SCHED __attribute__((noinline))
+int upsample12_neon_taps(const int16_t * restrict in, int len, uint8_t * restrict oo)
+{
+   return upsample12_neon_loop(in, len, oo, (const int8_t (*)[8]) upsample_taps,
+                               (const int16_t (*)[4]) upsample_taps_pmc,
+                               (const int16_t (*)[4]) upsample_taps_pmc_asm);
+}
+
+UPSAMPLE_NO_SCHED
+int STARCH_IMPL(upsample12, neon) (const int16_t * restrict in, int len, uint8_t * restrict oo)
+{
+   if (__builtin_expect(upsample_taps_custom, 0))
+       return upsample12_neon_taps(in, len, oo);
+
+   // Built-in taps: the sums and differences as a constant table, not made at run time, so
+   // the compiler knows them (and that the taps are mirrored) as before. Built from the table
+   // by the compiler (GCC 8 or later)
+#define PM(c, k) (int16_t) (upsample_coeffs[c][k] + upsample_coeffs[c][7 - k])
+#define MM(c, k) (int16_t) (upsample_coeffs[c][k] - upsample_coeffs[c][7 - k])
+   static const int16_t pmc[6][4] __attribute__((aligned(8))) = {
+       { PM(0, 0), PM(0, 1), PM(0, 2), PM(0, 3) },
+       { PM(1, 0), PM(1, 1), PM(1, 2), PM(1, 3) },
+       { PM(2, 0), PM(2, 1), PM(2, 2), PM(2, 3) },
+       { MM(0, 0), MM(0, 1), MM(0, 2), MM(0, 3) },
+       { MM(1, 0), MM(1, 1), MM(1, 2), MM(1, 3) },
+       { MM(2, 0), MM(2, 1), MM(2, 2), MM(2, 3) },
+   };
+   // The asm step's coefficients, in the order it loads them: pc0 mc0 pc1 mc1 pc2
+   static const int16_t pmc_asm[5][4] __attribute__((aligned(8))) = {
+       { PM(0, 0), PM(0, 1), PM(0, 2), PM(0, 3) },
+       { MM(0, 0), MM(0, 1), MM(0, 2), MM(0, 3) },
+       { PM(1, 0), PM(1, 1), PM(1, 2), PM(1, 3) },
+       { MM(1, 0), MM(1, 1), MM(1, 2), MM(1, 3) },
+       { PM(2, 0), PM(2, 1), PM(2, 2), PM(2, 3) },
+   };
+#undef PM
+#undef MM
+   return upsample12_neon_loop(in, len, oo, upsample_coeffs, pmc, pmc_asm);
 }
 
 
@@ -961,7 +990,7 @@ void STARCH_IMPL(coherent_decode, neon) (const int16_t * restrict iq, int pos, u
 {
     int16x8_t ci[5][2];
     for (int c = 0; c < 5; c++) {
-        const int16x8_t cv = vmovl_s8(vld1_s8(upsample_coeffs[c]));
+        const int16x8_t cv = vmovl_s8(vld1_s8(upsample_taps_in_use()[c]));
         const int16x8x2_t z = vzipq_s16(cv, cv);        // [c0, c0, c1, c1, ..]
         ci[c][0] = z.val[0];
         ci[c][1] = z.val[1];

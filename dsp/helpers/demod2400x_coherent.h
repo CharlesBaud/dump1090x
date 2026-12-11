@@ -119,10 +119,11 @@ static inline int16_t coh_chip16(int32_t v, int shift)
 static inline void coh_chip(const int16_t *iq, int t, int32_t *re, int32_t *im)
 {
     const int n = t / 5, c = t % 5;
+    const int8_t (*cf)[8] = upsample_taps_in_use();
     int32_t si = 0, sq = 0;
     for (int j = 0; j < 8; j++) {
-        si += upsample_coeffs[c][j] * iq[2 * (n + j)];
-        sq += upsample_coeffs[c][j] * iq[2 * (n + j) + 1];
+        si += cf[c][j] * iq[2 * (n + j)];
+        sq += cf[c][j] * iq[2 * (n + j) + 1];
     }
     *re = si;
     *im = sq;

@@ -8,7 +8,7 @@ DUMP1090_CPPFLAGS := -I. -D_POSIX_C_SOURCE=200112L -DMODES_DUMP1090_VERSION=\"$(
 DUMP1090_CPPFLAGS += -DDEMOD_2400X -DUSE_MAGNITUDE -DDEMOD_2400X_COHERENT
  
 LIBS = -lpthread -lm
-SDR_OBJ = cpu.o sdr.o fifo.o sdr_ifile.o dsp/helpers/tables.o
+SDR_OBJ = cpu.o sdr.o fifo.o sdr_ifile.o dsp/helpers/tables.o dsp/helpers/demod2400x_taps.o
 
 # Try to autodetect available libraries via pkg-config if no explicit setting was used
 PKGCONFIG=$(shell pkg-config --version >/dev/null 2>&1 && echo "yes" || echo "no")
@@ -219,7 +219,7 @@ view1090: view1090.o anet.o interactive.o mode_ac.o mode_s.o comm_b.o net_io.o c
 faup1090: faup1090.o anet.o mode_ac.o mode_s.o comm_b.o net_io.o crc.o stats.o cpr.o icao_filter.o track.o util.o ais_charset.o sdr_stub.o $(COMPAT)
 	$(CC) -g -o $@ $^ $(LDFLAGS) $(LIBS)
 
-starch-benchmark: cpu.o dsp/helpers/tables.o $(STARCH_OBJS) $(STARCH_BENCHMARK_OBJ)
+starch-benchmark: cpu.o dsp/helpers/tables.o dsp/helpers/demod2400x_taps.o $(STARCH_OBJS) $(STARCH_BENCHMARK_OBJ)
 	$(CC) -g -o $@ $^ $(LDFLAGS) $(LIBS)
 
 clean:
@@ -238,13 +238,13 @@ crctests: crc.c crc.h
 benchmarks: oneoff/convert_benchmark
 	oneoff/convert_benchmark
 
-oneoff/convert_benchmark: oneoff/convert_benchmark.o convert.o util.o dsp/helpers/tables.o cpu.o $(STARCH_OBJS)
+oneoff/convert_benchmark: oneoff/convert_benchmark.o convert.o util.o dsp/helpers/tables.o dsp/helpers/demod2400x_taps.o cpu.o $(STARCH_OBJS)
 	$(CC) $(ALL_CCFLAGS) -g -o $@ $^ -lm -lpthread
 
 oneoff/decode_comm_b: oneoff/decode_comm_b.o comm_b.o ais_charset.o
 	$(CC) $(ALL_CCFLAGS) -g -o $@ $^ -lm
 
-oneoff/dsp_error_measurement: oneoff/dsp_error_measurement.o dsp/helpers/tables.o cpu.o $(STARCH_OBJS)
+oneoff/dsp_error_measurement: oneoff/dsp_error_measurement.o dsp/helpers/tables.o dsp/helpers/demod2400x_taps.o cpu.o $(STARCH_OBJS)
 	$(CC) $(ALL_CCFLAGS) -g -o $@ $^ -lm
 
 oneoff/uc8_capture_stats: oneoff/uc8_capture_stats.o

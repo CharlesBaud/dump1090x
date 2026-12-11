@@ -108,8 +108,10 @@ static inline __attribute__((always_inline)) __m256i coeff_pair_avx2(int16_t c0,
                                                   _mm_alignr_epi8(hi, lo, 2 * (k) + 2))),       \
         _mm_unpackhi_epi16(_mm_alignr_epi8(hi, lo, 2 * (k)), _mm_alignr_epi8(hi, lo, 2 * (k) + 2)), 1)
 
-// Upsample
-int STARCH_IMPL(upsample12, avx2) (const int16_t * restrict in, int len, uint8_t * restrict oo)
+// Upsample with taps cf. Inlined twice, below: with the built-in constant taps (the compiler
+// then knows they are mirrored and leaves out the other path) and with the --upsample-shape taps.
+static inline __attribute__((always_inline))
+int upsample12_avx2_loop(const int16_t * restrict in, int len, uint8_t * restrict oo, const int8_t (*cf)[8])
 {
    if (len < 8) return 0;
 
@@ -124,13 +126,13 @@ int STARCH_IMPL(upsample12, avx2) (const int16_t * restrict in, int len, uint8_t
    __m256i cp[5][4];
    for (int c = 0; c < 5; c++)
        for (int j = 0; j < 4; j++)
-           cp[c][j] = _mm256_set1_epi32((int32_t) ((uint16_t) upsample_coeffs[c][2 * j] |
-                                                   ((uint32_t) (uint16_t) upsample_coeffs[c][2 * j + 1] << 16)));
+           cp[c][j] = _mm256_set1_epi32((int32_t) ((uint16_t) cf[c][2 * j] |
+                                                   ((uint32_t) (uint16_t) cf[c][2 * j + 1] << 16)));
 
    // Mirror-symmetric phases (see demod2400x_coeffs.h): half the multiplies
-   const int mirrored = upsample_coeffs_mirrored();
+   const int mirrored = upsample_coeffs_mirrored(cf);
    int16_t pc[3][4], mc[3][4];
-   upsample_mirror_coeffs(pc, mc);
+   upsample_mirror_coeffs(cf, pc, mc);
    __m256i pcp[3][2], mcp[3][2];
    for (int c = 0; c < 3; c++)
        for (int j = 0; j < 2; j++) {
@@ -200,7 +202,7 @@ int STARCH_IMPL(upsample12, avx2) (const int16_t * restrict in, int len, uint8_t
    // Remainder
    __m128i cv[5];
    for (int c = 0; c < 5; c++)
-       cv[c] = _mm_loadl_epi64((const __m128i *) upsample_coeffs[c]);  // 8 x int8
+       cv[c] = _mm_loadl_epi64((const __m128i *) cf[c]);  // 8 x int8
 
    for (; n < nw; n++) {
        const iq16x8x2_avx2_t iq = load2_s16_avx2(in + 2 * n);
@@ -211,6 +213,21 @@ int STARCH_IMPL(upsample12, avx2) (const int16_t * restrict in, int len, uint8_t
    }
 
    return nt;
+}
+
+// The --upsample-shape copy, in its own function so that the default one below is compiled
+// on its own, as before (inlined into one function, the two copies change each other's code)
+static __attribute__((noinline))
+int upsample12_avx2_taps(const int16_t * restrict in, int len, uint8_t * restrict oo)
+{
+   return upsample12_avx2_loop(in, len, oo, (const int8_t (*)[8]) upsample_taps);
+}
+
+int STARCH_IMPL(upsample12, avx2) (const int16_t * restrict in, int len, uint8_t * restrict oo)
+{
+   if (__builtin_expect(upsample_taps_custom, 0))
+       return upsample12_avx2_taps(in, len, oo);
+   return upsample12_avx2_loop(in, len, oo, upsample_coeffs);
 }
 
 
@@ -758,8 +775,8 @@ void STARCH_IMPL(coherent_decode, avx2) (const int16_t * restrict iq, int pos, u
     for (int c = 0; c < 5; c++) {
         int16_t vi[16], vq[16];
         for (int j = 0; j < 8; j++) {
-            vi[2 * j] = upsample_coeffs[c][j]; vi[2 * j + 1] = 0;
-            vq[2 * j] = 0; vq[2 * j + 1] = upsample_coeffs[c][j];
+            vi[2 * j] = upsample_taps_in_use()[c][j]; vi[2 * j + 1] = 0;
+            vq[2 * j] = 0; vq[2 * j + 1] = upsample_taps_in_use()[c][j];
         }
         ci[c] = _mm256_loadu_si256((const __m256i *) vi);
         cq[c] = _mm256_loadu_si256((const __m256i *) vq);

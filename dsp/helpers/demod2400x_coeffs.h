@@ -5,6 +5,7 @@
 #ifndef DEMOD2400X_COEFFS_H
 #define DEMOD2400X_COEFFS_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 // 2.4 -> 12 MHz polyphase FIR, 5 phases x 8 taps, gain 128 per phase
@@ -38,26 +39,51 @@
 
 // Least-squares fractional delay: each phase fitted to delay 3.1 + 0.2p input
 // samples with flat gain over 0..1.0 MHz, then rounded with a common offset
-// (binary search) so every phase sums to exactly 128 (gen/ls_coeffs.py 1.0 128).
+// (binary search) so every phase sums to exactly 128 (sim/ls_coeffs.py 1.0 128).
 // Group delay error between phases <= 0.028 samples up to 0.8 MHz, noise gain 0.94.
 #define UPSAMPLE_ABS_SUM 244    // largest sum of |taps| over the phases
-static const int8_t upsample_coeffs[5][8] = {
-    {  -2,   4, -10, 126,  14,  -6,   3,  -1 }, // phase=0 sum=128
-    {  -4,  10, -22, 109,  47, -17,   9,  -4 }, // phase=1 sum=128
-    {  -5,  12, -24,  81,  81, -24,  12,  -5 }, // phase=2 sum=128
-    {  -4,   9, -17,  47, 109, -22,  10,  -4 }, // phase=3 sum=128
-    {  -1,   3,  -6,  14, 126, -10,   4,  -2 }, // phase=4 sum=128
-};
+#define UPSAMPLE_COEFFS_BUILTIN { \
+    {  -2,   4, -10, 126,  14,  -6,   3,  -1 }, /* phase=0 sum=128 */ \
+    {  -4,  10, -22, 109,  47, -17,   9,  -4 }, /* phase=1 sum=128 */ \
+    {  -5,  12, -24,  81,  81, -24,  12,  -5 }, /* phase=2 sum=128 */ \
+    {  -4,   9, -17,  47, 109, -22,  10,  -4 }, /* phase=3 sum=128 */ \
+    {  -1,   3,  -6,  14, 126, -10,   4,  -2 }, /* phase=4 sum=128 */ \
+}
+
+static const int8_t upsample_coeffs[5][8] = UPSAMPLE_COEFFS_BUILTIN;
+
+// --upsample-shape (demod2400x_taps.c): when upsample_taps_custom is set, the kernels use
+// upsample_taps in place of the built-in table. Each kernel has two copies of its loop, one
+// compiled with the constant table above (so the default code is unchanged: the compiler
+// knows the taps, and that they are mirrored) and one reading these. Set before any decoding.
+extern int upsample_taps_custom;
+extern int8_t upsample_taps[5][8];
+extern int16_t upsample_taps_pmc[6][4];       // mirrored sums and differences: pc0 pc1 pc2 mc0 mc1 mc2
+extern int16_t upsample_taps_pmc_asm[5][4];   // the same in the ARMv7 asm's order: pc0 mc0 pc1 mc1 pc2
+
+// The taps in use, for code outside the upsampler loops (the coherent pass)
+static inline const int8_t (*upsample_taps_in_use(void))[8]
+{
+    return upsample_taps_custom ? (const int8_t (*)[8]) upsample_taps : upsample_coeffs;
+}
+int upsample_design(double g, int8_t out[5][8], char *err, size_t errlen);
+int upsample_set_shape(double g, char *err, size_t errlen);
 
 // Filter outputs are rounded by (x + 2^(UPSAMPLE_SHIFT-1)) >> UPSAMPLE_SHIFT. With 12-bit input
-// (|x| <= 2048) each component is at most 2048 * UPSAMPLE_ABS_SUM >> UPSAMPLE_SHIFT, and the
+// (|x| <= 2048) each component is at most 2048 * UPSAMPLE_ABS_SUM_MAX >> UPSAMPLE_SHIFT, and the
 // power I^2 + Q^2 must stay below 2^31: signed 32-bit arithmetic, and P + 1 stays a positive int32 for AVX2's
-// signed conversion in demod_log8().
+// signed conversion in demod_log8(). The NEON paths narrow components to 16 bits, and the coherent
+// chips (2048 * sum before the shift) must stay below 2^19. UPSAMPLE_ABS_SUM_MAX is the largest
+// sum of |taps| any table may have (checked by upsample_design for --upsample-shape).
 #define UPSAMPLE_SHIFT 4
 #define UPSAMPLE_ROUND (1 << (UPSAMPLE_SHIFT - 1))
-#define UPSAMPLE_MAX_COMPONENT ((2048LL * UPSAMPLE_ABS_SUM + UPSAMPLE_ROUND) >> UPSAMPLE_SHIFT)
+#define UPSAMPLE_ABS_SUM_MAX 255
+_Static_assert(UPSAMPLE_ABS_SUM <= UPSAMPLE_ABS_SUM_MAX, "built-in taps exceed UPSAMPLE_ABS_SUM_MAX");
+#define UPSAMPLE_MAX_COMPONENT ((2048LL * UPSAMPLE_ABS_SUM_MAX + UPSAMPLE_ROUND) >> UPSAMPLE_SHIFT)
 _Static_assert(2 * UPSAMPLE_MAX_COMPONENT * UPSAMPLE_MAX_COMPONENT < (1LL << 31),
                "upsampler power can overflow: raise UPSAMPLE_SHIFT");
+_Static_assert(UPSAMPLE_MAX_COMPONENT <= 32767, "upsampler components must fit in int16 for NEON");
+_Static_assert(2048LL * UPSAMPLE_ABS_SUM_MAX < (1LL << 19), "coherent chips must stay below 2^19");
 
 // The phases are mirror images: phase 4-c is phase c reversed and phase 2 is symmetric.
 // With u[k] = x[k] + x[7-k] and v[k] = x[k] - x[7-k], k = 0..3:
@@ -67,21 +93,22 @@ _Static_assert(2 * UPSAMPLE_MAX_COMPONENT * UPSAMPLE_MAX_COMPONENT < (1LL << 31)
 // multiplies. Exact integers (u, v fit in 16 bits), so the result is identical to the direct
 // form; the doubled sums are rounded by UPSAMPLE_SHIFT + 1. Used by the SIMD versions, which
 // fall back to the direct form if the table isn't mirrored.
-static inline int upsample_coeffs_mirrored(void)
+// For --upsample-shape, pc and mc are made once with the taps (upsample_taps_pmc).
+static inline __attribute__((always_inline)) int upsample_coeffs_mirrored(const int8_t (*t)[8])
 {
     for (int c = 0; c < 5; c++)
         for (int k = 0; k < 8; k++)
-            if (upsample_coeffs[c][k] != upsample_coeffs[4 - c][7 - k])
+            if (t[c][k] != t[4 - c][7 - k])
                 return 0;
     return 1;
 }
 
-static inline void upsample_mirror_coeffs(int16_t pc[3][4], int16_t mc[3][4])
+static inline __attribute__((always_inline)) void upsample_mirror_coeffs(const int8_t (*t)[8], int16_t pc[3][4], int16_t mc[3][4])
 {
     for (int c = 0; c < 3; c++)
         for (int k = 0; k < 4; k++) {
-            pc[c][k] = (int16_t) (upsample_coeffs[c][k] + upsample_coeffs[c][7 - k]);
-            mc[c][k] = (int16_t) (upsample_coeffs[c][k] - upsample_coeffs[c][7 - k]);
+            pc[c][k] = (int16_t) (t[c][k] + t[c][7 - k]);
+            mc[c][k] = (int16_t) (t[c][k] - t[c][7 - k]);
         }
 }
 

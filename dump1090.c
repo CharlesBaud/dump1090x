@@ -49,6 +49,7 @@
 
 #include "dump1090.h"
 #include "cpu.h"
+#include "dsp/helpers/demod2400x_coeffs.h"
 
 #include <stdarg.h>
 
@@ -359,6 +360,8 @@ static void showHelp(void)
 "--enable-df24            Enable decoding of DF24 Comm-D ELM messages\n"
 #ifdef DEMOD_2400X
 "--no-demod2400x          Use the stock demodulator instead of DEMOD_2400X\n"
+"--upsample-shape <g>     DEMOD_2400X upsampler gain at 1 MHz relative to DC (default 1.0:\n"
+"                          the built-in taps; below 1 softer, above 1 sharper, up to 1.03)\n"
 #endif
 #ifdef DEMOD_2400X_COHERENT
 "--no-coherent            Disable the DEMOD_2400X coherent second pass\n"
@@ -684,6 +687,12 @@ int main(int argc, char **argv) {
 #ifdef DEMOD_2400X
         } else if (!strcmp(argv[j],"--no-demod2400x")) {
             Modes.demod_2400x = 0;
+        } else if (!strcmp(argv[j],"--upsample-shape") && more) {
+            char err[160];
+            if (upsample_set_shape(atof(argv[++j]), err, sizeof(err)) < 0) {
+                fprintf(stderr, "%s\n", err);
+                exit(1);
+            }
 #endif
 #ifdef DEMOD_2400X_COHERENT
         } else if (!strcmp(argv[j],"--no-coherent")) {
