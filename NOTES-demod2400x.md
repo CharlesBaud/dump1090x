@@ -115,6 +115,7 @@ RTL-SDR capture decoded on a Raspberry Pi 5 unless stated otherwise.
 | Fall back to the stock demodulator while DEMOD_2400X is behind (live input) | When the CPU can't keep up the FIFO fills and the driver drops whole buffers, so every message in them is lost; stock decodes most of them for a third to a half of the CPU (Pi 3B 8.6 s against 24.0 s, Pi 5 2.1 against 3.8). From about 2/3 of the FIFO queued until it is down to 1/3, each buffer goes to stock, on its magnitudes (`getMagnitude()`, shared with Mode A/C and adaptive gain, made once per buffer); a switch is a gap (`MAGBUF_DISCONTINUOUS`) for the demodulator taking over, and is logged. How far behind comes from the buffer's age (its sample start time to now, less its length, in buffer lengths), so `fifo.c` is unchanged. 16 FIFO buffers instead of 12 for more slack (stock keeps 12). Not for `--ifile`: a file is read only as fast as it is demodulated, so its FIFO is always full but never drops, and tests must not fall back (`-DDEMOD_FALLBACK_TEST` allows it) | File output byte-identical to dev (default, `--modeac`, `--no-demod2400x`). Throttled 20 s on a Pi 3B core: alone, or shared with one busy loop, no fallback and the same frames; shared with two, 25% of samples on stock, 9 switches, frames −6.4%. Live on the Pi 4: no switches, 24% of a core |
 | No mean level in the I/Q converters (`iqdata_conv_*`) | The converter took a square root per sample only for `mean_level`, which only the Mode A/C demodulator uses. `demodulate2400AC()` now takes level and power from the magnitudes it makes anyway (`starch_mean_power_u16()`, as the stock converters do), and only while Mode A/C is on (`--modeac`, or a client asking for it) | Converter 3.3× faster on the Pi 3B (NEON, 1.79 → 0.54 ms per 131,072 samples); demodulation CPU −5.1% (Pi 3B, 32-bit, 60 s RTL-SDR capture: 28.4 → 26.9 s). Mode S output byte-identical (RTL-SDR and RSP1B captures), `--no-demod2400x` byte-identical. Mode A/C replies 37,437 → 38,688 (RTL-SDR), 24,247 → 24,277 (RSP1B): of those gained 91% carry a code seen at least 5 times, of those lost about 70% |
 | NEON upsampler: 4 windows, one phase pair per pass, no pre-allocation scheduling | 8 windows at once needs more NEON registers than ARMv7 has: on ARMv7 (half AArch64's NEON register space) the loop had 146 stack loads/stores against 17 on AArch64. Each pass now makes one pair of mirrored phases for 4 windows, each tap's sum and difference made as it is used, and GCC's scheduling before register allocation (`-fschedule-insns`) is off for `upsample12` only (`optimize` attribute): it hoists loads and brings the spills back. Either change alone is slower on one architecture; file-wide the flag makes `coh_half_neon` spill. `-mtune=cortex-a53` and ARMv8 AArch32 flags made no difference | `upsample12` per call: Pi 3B 32-bit 7.21 → 6.38 ms (−11.5%), Pi 3B 64-bit 5.16 → 4.66 ms (−9.9%), Pi 4 2.38 → 2.23 ms (−6.3%), Pi 5 1.35 → 1.30 ms (−3.8%; scheduling off alone: 1.25). Decoded output identical (RTL-SDR, RSP1B and a busier mixed capture, ARMv7 and AArch64) |
+| NEON: upsampler sums shared, preamble from 3 loads, coherent argmax in NEON | Profiled on the Pi 3B (busy 5-minute capture, 64-bit): coherent search 27%, upsampler 21%, preamble search 15%. Upsampler: each tap pair's sum and difference made once per 4 windows and shared by both mirrored pairs and phase 2 (it was made again for each pair); the sums and differences of the coefficients a constant table, so the compiler reloads them from it instead of spilling them (ARMv7: 30 NEON spills in the loop instead of 41); one pointer stepped down the 6 output rows instead of 6 addresses. Preamble: 3 aligned loads per 16 positions and the shifted views by `vext`, instead of 12 overlapping loads. Coherent search: the largest of the 32 bin powers by `vmax`, then its first position, instead of a scalar scan. Tried and dropped: see "Cortex-A53 NEON timings"; also prefetching, two bit-decoder loads at once, a 16-wide skip loop, the logs after all phases (ARMv7 +42%), tap-major order. Scheduling before register allocation stays off for `upsample12` (without it, Pi 3B: 6.56 against 5.97 ms on ARMv7, 6.21 against 4.29 ms on AArch64) | Pi 3B per call, 32-bit / 64-bit: `upsample12` 6.35 → 5.97 / 4.65 → 4.29 ms, `locate_preamble` 5.27 → 4.03 / 4.27 → 3.61 ms, `coherent_decode` 12.21 → 11.86 / 9.39 → 8.66 µs; Pi 4 2.23 → 2.20 ms, 1.00 → 0.93 ms, 4.10 → 3.88 µs; Pi 5 1.19 → 1.24 ms (the out-of-order core prefers the old order), 0.50 → 0.49 ms, 2.31 → 2.22 µs, whole program unchanged (busy 60 s capture, 5.15 → 5.13 s). Busy 5-minute capture on the Pi 3B: CPU 177.9 → 167.6 s (32-bit, −5.8%), 141.6 → 130.6 s (64-bit, −7.8%), messages identical; `-V` passes on AArch64, ARMv7 and with clang |
 
 ### Overflow bound
 
@@ -388,11 +389,62 @@ The static `dump1090` for ARMv7 needs `-lncurses`, which the cross-compiler
 doesn't have; ncurses is only used by interactive mode, so the test build
 linked a stub library (not committed).
 
+## Cortex-A53 NEON timings, measured on a Pi 3B
+
+ARM publishes no instruction timings for the Cortex-A53 (the Pi 3's core; the
+A55 guide is the nearest), so they were measured with `sim/a53_timing.py` and
+`sim/a53_timing.sh` (perf cycle counts, best of 3, on a 64-bit Pi OS; 32-bit
+and 64-bit code gave the same figures within 0.2%). LLVM's proposed A53
+scheduling model (llvm-project pull request #237525, also measured on a Pi 3)
+gives most of them one cycle higher, as it counts latency differently;
+rounding shifts and conversions agree, and so does the accumulator forwarding.
+
+Cycles from an instruction to the first one that can use its result:
+
+| Producer | Cycles |
+|---|---|
+| `vshll`, `vshrn` | 1 |
+| `vadd`, `vaddw` (and the like) | 2 |
+| `vmull`, `vmlal` (the result used as an operand) | 3 |
+| `vrshr` (rounding shift) | 3 |
+| `vmul.i32`, `vcvt` | 4 |
+| `vld1` | 2 (the load itself 1 cycle, 2 if unaligned across a cache line) |
+| `vld2` | 2 (the load itself 2 cycles) |
+
+* A `vmlal` passes its total straight to a `vmlal` on the same accumulator
+  right after it (1 cycle). With 1 or 2 other instructions between them
+  the second waits for the full result; with 3 or more it doesn't. So
+  accumulate either straight on, or round 4 or more accumulators.
+* NEON instructions never issue two to a cycle, and neither does a NEON
+  load with NEON arithmetic: the time of a NEON loop is about its number of
+  NEON instructions (`vld2` counts 2) plus waits. A reload from the stack
+  costs as much as a multiply. Integer instructions do pair with NEON.
+* Two post-incremented loads or stores on the same pointer in a row take 2
+  cycles each.
+
+What this meant for the upsampler (all ARMv7 unless said):
+
+* Replacing coefficients 0, ±1 and powers of two by adds, subtracts and
+  shifts (decided while compiling, from the table) was slower: 0/±1 gave
+  5.98 → 5.92 ms (32-bit) but 4.30 → 4.48 ms (64-bit), adding powers of two
+  6.52 and 5.39 ms. Each add breaks a `vmlal` chain and waits for the
+  multiply before it.
+* Per-function counters (`perf record`, raw events 0xE4–0xE8) on the
+  upsampler: waits for NEON results 19.5% of its cycles, load misses 3.5%,
+  store and integer waits under 0.2%. The spills cost as instructions, not
+  as memory traffic.
+* An ARMv7 inline-asm inner step with the loads placed between the
+  multiplies cut the NEON waits by a quarter but was slower overall
+  (6.24 ms), as it went through memory and 4-window calls; a fair version
+  (8 windows, results in registers) is not done.
+* `-mtune=cortex-a53` changed nothing: GCC's A53 model gives every NEON
+  instruction 4 cycles.
+
 ## Gotchas
 
-* `dsp/generated/*.o` don't depend on `dsp/helpers/*.h`. After a header edit,
-  run `rm dsp/generated/*.o`, or generic keeps old code and verification
-  compares against stale results.
+* The generated starch rules don't list the headers the kernels include, so
+  the Makefile makes every kernel object depend on all of `dsp/helpers/*.h`
+  (any helper edit rebuilds them all). Other headers aren't covered.
 * After adding a starch function or changing a wisdom file, rerun
   `python3 dsp/starchgen.py .`; the wisdom order is compiled into
   `dispatcher.c`.

@@ -108,45 +108,32 @@ uint16x4_t getlog4_x2_neon(int32x4_t si2, int32x4_t sq2)
     return log4_rounded_neon(vrshrq_n_s32(si2, UPSAMPLE_SHIFT + 1), vrshrq_n_s32(sq2, UPSAMPLE_SHIFT + 1));
 }
 
-// All 5 phases for 4 windows using the mirror symmetry (see demod2400x_coeffs.h), one pair
-// of mirrored phases per pass with each tap's sum and difference made as it is used. Doing 8
-// windows at once needs more registers than ARMv7 has and spills to the stack; this way is
-// faster on AArch64 too (NOTES-demod2400x.md). p = I/Q of the first window; pc/mc from
-// upsample_mirror_coeffs(); c, 4 - c = the phases (c = 2: one)
+// All 5 phases for 4 windows using the mirror symmetry (see demod2400x_coeffs.h). Each tap
+// pair's sum u[k] = x[k] + x[7-k] and difference v[k] = x[k] - x[7-k] (I and Q) is made once
+// and shared: mirrored phases c and 4 - c are pc . u + mc . v and pc . u - mc . v, and phase 2
+// is pc . u. p = I/Q of the first window; pc[c]/mc[c] = c[k] + c[7-k] and c[k] - c[7-k]
 static inline __attribute__((always_inline))
-void upsample_pair4_neon(const int16_t * restrict p, int16x4_t pc, int16x4_t mc, int c,
-                         uint16x4_t * restrict out)
+void upsample_sums4_neon(const int16_t * restrict p, const int16x4_t * restrict pc,
+                         const int16x4_t * restrict mc, uint16x4_t * restrict out)
 {
-    int32x4_t pi, pq, mi, mq;
-#define PAIR_TAP(k)                                                                     \
-    do {                                                                                \
-        const int16x4x2_t x = vld2_s16(p + 2 * (k)), y = vld2_s16(p + 2 * (7 - (k)));   \
-        const int16x4_t ui = vadd_s16(x.val[0], y.val[0]), uq = vadd_s16(x.val[1], y.val[1]); \
-        pi = (k) ? vmlal_lane_s16(pi, ui, pc, k) : vmull_lane_s16(ui, pc, 0);           \
-        pq = (k) ? vmlal_lane_s16(pq, uq, pc, k) : vmull_lane_s16(uq, pc, 0);           \
-        if (c != 2) {                                                                   \
-            const int16x4_t vi = vsub_s16(x.val[0], y.val[0]), vq = vsub_s16(x.val[1], y.val[1]); \
-            mi = (k) ? vmlal_lane_s16(mi, vi, mc, k) : vmull_lane_s16(vi, mc, 0);       \
-            mq = (k) ? vmlal_lane_s16(mq, vq, mc, k) : vmull_lane_s16(vq, mc, 0);       \
-        }                                                                               \
-    } while (0)
-    PAIR_TAP(0); PAIR_TAP(1); PAIR_TAP(2); PAIR_TAP(3);
-#undef PAIR_TAP
-    if (c == 2) {
-        out[2] = getlog4_x2_neon(pi, pq);
-    } else {
+    int16x4_t ui[4], uq[4], vi[4], vq[4];
+    for (int k = 0; k < 4; k++) {
+        const int16x4x2_t x = vld2_s16(p + 2 * k), y = vld2_s16(p + 2 * (7 - k));
+        ui[k] = vadd_s16(x.val[0], y.val[0]);
+        uq[k] = vadd_s16(x.val[1], y.val[1]);
+        vi[k] = vsub_s16(x.val[0], y.val[0]);
+        vq[k] = vsub_s16(x.val[1], y.val[1]);
+    }
+#define DOT4(a, cf) vmlal_lane_s16(vmlal_lane_s16(vmlal_lane_s16(vmull_lane_s16(a[0], cf, 0), \
+                                                                a[1], cf, 1), a[2], cf, 2), a[3], cf, 3)
+    for (int c = 0; c < 2; c++) {
+        const int32x4_t pi = DOT4(ui, pc[c]), pq = DOT4(uq, pc[c]);
+        const int32x4_t mi = DOT4(vi, mc[c]), mq = DOT4(vq, mc[c]);
         out[c] = getlog4_x2_neon(vaddq_s32(pi, mi), vaddq_s32(pq, mq));
         out[4 - c] = getlog4_x2_neon(vsubq_s32(pi, mi), vsubq_s32(pq, mq));
     }
-}
-
-// All 5 phases for 4 windows, out[c] = phase c as getlog4_x2_neon() gives it
-static inline __attribute__((always_inline))
-void upsample_mirror4_neon(const int16_t * restrict p, const int16x4_t * restrict pc,
-                           const int16x4_t * restrict mc, uint16x4_t * restrict out)
-{
-    for (int c = 0; c < 3; c++)
-        upsample_pair4_neon(p, pc[c], mc[c], c, out);
+    out[2] = getlog4_x2_neon(DOT4(ui, pc[2]), DOT4(uq, pc[2]));
+#undef DOT4
 }
 
 #ifdef __aarch64__
@@ -204,8 +191,8 @@ void upsample8_neon(const int16_t * restrict p, int mirrored, const int16x4_t * 
 {
     if (mirrored) {
         uint16x4_t lo[5], hi[5];
-        upsample_mirror4_neon(p, pc, mc, lo);           // windows 0-3
-        upsample_mirror4_neon(p + 8, pc, mc, hi);       // windows 4-7
+        upsample_sums4_neon(p, pc, mc, lo);             // windows 0-3
+        upsample_sums4_neon(p + 8, pc, mc, hi);         // windows 4-7
         for (int c = 0; c < 5; c++)
             ph[c] = log8_u8x8_neon(lo[c], hi[c]);
     } else {
@@ -221,8 +208,9 @@ void upsample8_neon(const int16_t * restrict p, int mirrored, const int16x4_t * 
 
 // Upsample. GCC's scheduling before register allocation is off for this function: it moves
 // loads early, which keeps more values live and spills them (on ARMv7 it more than doubles
-// the stack traffic of the loop). Off, the upsampler is 4-12% faster on a Pi 3, 4 and 5
-// (NOTES-demod2400x.md); other kernels are faster with it, so it is not a file-wide flag.
+// the stack traffic of the loop). Off, the upsampler is 9% faster on a Pi 3B with ARMv7 and
+// 31% with AArch64 (NOTES-demod2400x.md); other kernels are faster with it, so it is not a
+// file-wide flag.
 // Clang has no optimize attribute (it warns, which -Werror makes an error), so GCC only
 #if defined(__GNUC__) && !defined(__clang__)
 __attribute__((optimize("no-schedule-insns")))
@@ -237,13 +225,26 @@ int STARCH_IMPL(upsample12, neon) (const int16_t * restrict in, int len, uint8_t
    int n = 0;
 
    // Mirror-symmetric phases (see demod2400x_coeffs.h): half the multiplies
+   // The sums and differences as a constant table, not made at run time: the compiler can
+   // then reload them from it instead of saving them to the stack (ARMv7: 30 NEON spills
+   // in the loop instead of 41). Built from the table by the compiler (GCC 8 or later)
    const int mirrored = upsample_coeffs_mirrored();
-   int16_t pc4[3][4], mc4[3][4];
-   upsample_mirror_coeffs(pc4, mc4);
+#define PM(c, k) (int16_t) (upsample_coeffs[c][k] + upsample_coeffs[c][7 - k])
+#define MM(c, k) (int16_t) (upsample_coeffs[c][k] - upsample_coeffs[c][7 - k])
+   static const int16_t pmc[6][4] __attribute__((aligned(8))) = {
+       { PM(0, 0), PM(0, 1), PM(0, 2), PM(0, 3) },
+       { PM(1, 0), PM(1, 1), PM(1, 2), PM(1, 3) },
+       { PM(2, 0), PM(2, 1), PM(2, 2), PM(2, 3) },
+       { MM(0, 0), MM(0, 1), MM(0, 2), MM(0, 3) },
+       { MM(1, 0), MM(1, 1), MM(1, 2), MM(1, 3) },
+       { MM(2, 0), MM(2, 1), MM(2, 2), MM(2, 3) },
+   };
+#undef PM
+#undef MM
    int16x4_t pc[3], mc[3];
    for (int c = 0; c < 3; c++) {
-       pc[c] = vld1_s16(pc4[c]);
-       mc[c] = vld1_s16(mc4[c]);
+       pc[c] = vld1_s16(pmc[c]);
+       mc[c] = vld1_s16(pmc[3 + c]);
    }
 
    // 8 windows at a time for each phase, a block at a time so the outputs
@@ -261,9 +262,12 @@ int STARCH_IMPL(upsample12, neon) (const int16_t * restrict in, int len, uint8_t
        uint8_t * restrict op = oo + 5 * n / 6;
        for (int m = 0; m < 5 * UPSAMPLE_BLOCK / 6; m += 8) {
            const uint16x8x3_t a = vld3q_u16((const uint16_t *) (tmp + 6 * m));      // byte pairs (r, r+1)
+           uint8_t * restrict q = op + m;      // one pointer stepped down the 6 rows
            for (int r = 0; r < 3; r++) {
-               vst1_u8(op + (2 * r) * stride + m, vmovn_u16(a.val[r]));
-               vst1_u8(op + (2 * r + 1) * stride + m, vshrn_n_u16(a.val[r], 8));
+               vst1_u8(q, vmovn_u16(a.val[r]));
+               q += stride;
+               vst1_u8(q, vshrn_n_u16(a.val[r], 8));
+               q += stride;
            }
        }
    }
@@ -295,18 +299,6 @@ uint8_t preamble_metric1(const uint8_t * restrict p, unsigned thres)
 
 #define PREAMBLE_BLOCK 64 // Positions per phase per block, multiple of 16
 
-// Widened sum of 4 consecutive samples, p[0..3] .. p[15..18]: lanes 0-7 and 8-15
-static inline __attribute__((always_inline))
-uint16x8x2_t sum4_u8x16_neon(const uint8_t * restrict p)
-{
-    const uint8x16_t a = vld1q_u8(p + 0), b = vld1q_u8(p + 1);
-    const uint8x16_t c = vld1q_u8(p + 2), d = vld1q_u8(p + 3);
-    uint16x8x2_t s;
-    s.val[0] = vaddq_u16(vaddl_u8(vget_low_u8(a), vget_low_u8(b)), vaddl_u8(vget_low_u8(c), vget_low_u8(d)));
-    s.val[1] = vaddq_u16(vaddl_u8(vget_high_u8(a), vget_high_u8(b)), vaddl_u8(vget_high_u8(c), vget_high_u8(d)));
-    return s;
-}
-
 // (12 * minp - gap) >> 1 saturated to 0..255, 0 below thres, for 8 positions
 static inline __attribute__((always_inline))
 uint8x8_t preamble_metric8_neon(const uint8x8_t minp, const uint16x8_t gap, const uint8x8_t vthres)
@@ -325,26 +317,32 @@ void preamble_metric_block_neon(const uint8_t * restrict p, int n16, unsigned th
     // gap = p[1] + p[8] + p[10] + p[15] + s4[3] + s4[11], s4[x] = p[x] + .. + p[x+3]
     // s4[11] for these 16 positions is s4[3] lanes 8-15, then lanes 0-7 of the next 16
 
+    // p[0..47] as 3 loads per 16 positions (all inside the row: the search stops
+    // 2 * LONG_FRAME before its end), the shifted views by vext
     const uint8x8_t vthres = vdup_n_u8((uint8_t) thres);
-    uint16x8x2_t s4a = sum4_u8x16_neon(p + 3);
-
+    uint8x16_t qa = vld1q_u8(p), qb = vld1q_u8(p + 16);
     for (int k = 0; k < 16 * n16; k += 16, p += 16) {
-        const uint16x8x2_t s4n = sum4_u8x16_neon(p + 19);       // s4[3] of the next 16
-
-        const uint8x16_t v1 = vld1q_u8(p + 1), v8 = vld1q_u8(p + 8);
-        const uint8x16_t v10 = vld1q_u8(p + 10), v15 = vld1q_u8(p + 15);
+        const uint8x16_t qc = vld1q_u8(p + 32);
+#define V(n) ((n) < 16 ? vextq_u8(qa, qb, (n) & 15) : vextq_u8(qb, qc, (n) & 15))
+        const uint8x16_t v0 = qa, v1 = V(1), v2 = V(2), v3 = V(3), v4 = V(4), v5 = V(5), v6 = V(6);
+        const uint8x16_t v7 = V(7), v8 = V(8), v9 = V(9), v10 = V(10), v15 = V(15);
+        const uint8x16_t v19 = V(19), v20 = V(20), v21 = V(21), v22 = V(22);
+#undef V
+        // s4[3] of these 16 and of the next 16 (lanes 0-7 of the latter give s4[11] 8-15)
+        const uint16x8_t s4lo = vaddq_u16(vaddl_u8(vget_low_u8(v3), vget_low_u8(v4)), vaddl_u8(vget_low_u8(v5), vget_low_u8(v6)));
+        const uint16x8_t s4hi = vaddq_u16(vaddl_u8(vget_high_u8(v3), vget_high_u8(v4)), vaddl_u8(vget_high_u8(v5), vget_high_u8(v6)));
+        const uint16x8_t s4n = vaddq_u16(vaddl_u8(vget_low_u8(v19), vget_low_u8(v20)), vaddl_u8(vget_low_u8(v21), vget_low_u8(v22)));
         const uint16x8_t gap_lo = vaddq_u16(vaddq_u16(vaddl_u8(vget_low_u8(v1), vget_low_u8(v8)),
                                                       vaddl_u8(vget_low_u8(v10), vget_low_u8(v15))),
-                                            vaddq_u16(s4a.val[0], s4a.val[1]));
+                                            vaddq_u16(s4lo, s4hi));
         const uint16x8_t gap_hi = vaddq_u16(vaddq_u16(vaddl_u8(vget_high_u8(v1), vget_high_u8(v8)),
                                                       vaddl_u8(vget_high_u8(v10), vget_high_u8(v15))),
-                                            vaddq_u16(s4a.val[1], s4n.val[0]));
-        s4a = s4n;
-
-        const uint8x16_t m = vminq_u8(vminq_u8(vld1q_u8(p + 0), vld1q_u8(p + 2)),
-                                      vminq_u8(vld1q_u8(p + 7), vld1q_u8(p + 9)));
+                                            vaddq_u16(s4hi, s4n));
+        const uint8x16_t m = vminq_u8(vminq_u8(v0, v2), vminq_u8(v7, v9));
         vst1q_u8(out + k, vcombine_u8(preamble_metric8_neon(vget_low_u8(m), gap_lo, vthres),
                                       preamble_metric8_neon(vget_high_u8(m), gap_hi, vthres)));
+        qa = qb;
+        qb = qc;
     }
 }
 
@@ -805,7 +803,19 @@ static int coh_half_neon(const int16_t *iq, int pos, int first, unsigned thres,
             vst1q_s32(p + j, vmlal_s16(vmull_s16(vget_low_s16(sre16), vget_low_s16(sre16)), vget_low_s16(sim16), vget_low_s16(sim16)));
             vst1q_s32(p + j + 4, vmlal_s16(vmull_s16(vget_high_s16(sre16), vget_high_s16(sre16)), vget_high_s16(sim16), vget_high_s16(sim16)));
         }
-        const int best = coh_argmax(p, COH_BINS);
+        // first largest of the 32 powers: the maximum with NEON, then its first position
+        int32x4_t m4 = vld1q_s32(p);
+        for (int j = 4; j < COH_BINS; j += 4)
+            m4 = vmaxq_s32(m4, vld1q_s32(p + j));
+#ifdef __aarch64__
+        const int32_t pmax = vmaxvq_s32(m4);
+#else
+        const int32x2_t m2 = vpmax_s32(vget_low_s32(m4), vget_high_s32(m4));
+        const int32_t pmax = vget_lane_s32(vpmax_s32(m2, m2), 0);
+#endif
+        int best = 0;
+        while (p[best] != pmax)
+            best++;
         if (p[best] > pbest) {
             pbest = p[best];
             k = kc[c];

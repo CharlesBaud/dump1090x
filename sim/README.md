@@ -18,6 +18,11 @@ Example, 2000 weak frames with a random +-100 kHz carrier offset:
 ../dump1090 --ifile weak.sc16 --iformat SC16 --raw --mlat | python3 tscheck.py /dev/stdin
 ```
 
+* `a53_timing.py` and `a53_timing.sh`: NEON instruction timing tests (result
+  latencies, accumulator forwarding, pairing, loads) for an in-order core,
+  AArch32 and AArch64; the Pi 3B results are in
+  [NOTES-demod2400x.md](../NOTES-demod2400x.md). Need `perf`.
+
 Coherent second pass (`-DDEMOD_2400X_COHERENT`): `coh_samples.py`,
 `coh_acq.py`, `coh_larger.py`, `coh_seg.py`, `coh_snr.py`, `coh_judge.py` and `coh_tables.py`, described in
 [COHERENT-demod2400x.md](../COHERENT-demod2400x.md).

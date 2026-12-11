@@ -1,0 +1,150 @@
+# a53_timing.py out.c 32|64: NEON instruction timing tests for an in-order core (Cortex-A53),
+# AArch32 or AArch64. Each test is an asm block of 64 instructions in a loop; a53_timing.sh
+# runs them under perf stat and prints cycles per instruction. Tests:
+#   lat_X   one dependent chain of X;  thr_X  7 independent chains
+#   pair_X+Y  X then Y on each of 7 chains (Y waits for X where it reads the chain register)
+#   ldu_*   a load, g independent multiply-accumulates, then a use of the loaded data
+#   rtu_*   a producer, g independent multiply-accumulates, then an add reading its result
+#   thr_vld1_* / thr_vst1_*  alignment, cache-line crossing and post-increment
+import sys
+N = 64
+A32 = {
+ 'vmlal_lane': ('vmlal.s16 q{a}, d16, d0[1]', 'q'),
+ 'vmull_lane': ('vmull.s16 q{a}, d16, d0[1]', 'q'),
+ 'vmlal':      ('vmlal.s16 q{a}, d16, d17', 'q'),
+ 'vaddw':      ('vaddw.s16 q{a}, q{a}, d16', 'q'),
+ 'vadd_q32':   ('vadd.i32 q{a}, q{a}, q8', 'q'),
+ 'vadd_d16':   ('vadd.i16 d{a}, d{a}, d16', 'd'),
+ 'vshll':      ('vshll.s16 q{a}, d{s}, #3', 'qs'),
+ 'vmul_q32':   ('vmul.i32 q{a}, q{a}, q8', 'q'),
+ 'vmla_q32':   ('vmla.i32 q{a}, q8, q9', 'q'),
+ 'vrshr_q32':  ('vrshr.s32 q{a}, q{a}, #5', 'q'),
+ 'vcvt_q':     ('vcvt.f32.u32 q{a}, q{a}', 'q'),
+ 'vshrn':      ('vshrn.i32 d{a2}, q{a}, #16', 'qd'),
+ 'vld2_d':     ('vld2.16 {{d{a2}, d{a3}}}, [%[p]]', 'ld'),
+ 'vld1_d':     ('vld1.16 {{d{a2}}}, [%[p]]', 'ld'),
+ 'vst1_d':     ('vst1.16 {{d{a2}}}, [%[p]]', 'ld'),
+ 'add_r':      ('add r{r}, r{r}, #1', 'r'),
+}
+A64 = {
+ 'vmlal_lane': ('smlal v{a}.4s, v16.4h, v0.h[1]', 'q'),
+ 'vmull_lane': ('smull v{a}.4s, v16.4h, v0.h[1]', 'q'),
+ 'vmlal':      ('smlal v{a}.4s, v16.4h, v17.4h', 'q'),
+ 'vaddw':      ('saddw v{a}.4s, v{a}.4s, v16.4h', 'q'),
+ 'vadd_q32':   ('add v{a}.4s, v{a}.4s, v8.4s', 'q'),
+ 'vadd_d16':   ('add v{a}.4h, v{a}.4h, v16.4h', 'd'),
+ 'vshll':      ('sshll v{a}.4s, v{s}.4h, #3', 'qs'),
+ 'vmul_q32':   ('mul v{a}.4s, v{a}.4s, v8.4s', 'q'),
+ 'vmla_q32':   ('mla v{a}.4s, v8.4s, v9.4s', 'q'),
+ 'vrshr_q32':  ('srshr v{a}.4s, v{a}.4s, #5', 'q'),
+ 'vcvt_q':     ('ucvtf v{a}.4s, v{a}.4s', 'q'),
+ 'vshrn':      ('shrn v{a2}.4h, v{a}.4s, #16', 'qd'),
+ 'vld2_d':     ('ld2 {{v{a2}.4h, v{a3}.4h}}, [%[p]]', 'ld'),
+ 'vld1_d':     ('ld1 {{v{a2}.4h}}, [%[p]]', 'ld'),
+ 'vst1_d':     ('st1 {{v{a2}.4h}}, [%[p]]', 'ld'),
+ 'add_r':      ('add x{r}, x{r}, #1', 'r'),
+}
+PAIRS = [('vmlal_lane','vaddw'), ('vmlal_lane','vshll'), ('vmlal_lane','vadd_q32'), ('vmlal_lane','vld2_d'),
+         ('vmlal_lane','vld1_d'), ('vmlal_lane','add_r'), ('vshll','vadd_q32'), ('vaddw','vadd_q32'),
+         ('vmlal_lane','vcvt_q'), ('vcvt_q','vmul_q32'), ('vmul_q32','vadd_q32'), ('vld2_d','vadd_q32')]
+
+def regs(kind, chain, a64):
+    # chains use q1..q7 (a32: q1-q7 = d2-d15; a64: v1-v7); d-form uses d18..d25 / v18..v25
+    q = chain + 1
+    if kind == 'd': return dict(a=18 + chain)
+    if kind == 'ld': return dict(a2=18 + (2 * chain) % 8, a3=19 + (2 * chain) % 8)
+    if kind == 'r': return dict(r=(4 + chain % 4) if not a64 else (9 + chain % 4))
+    if kind == 'qs': return dict(a=q, s=(18 + chain) if not a64 else (18 + chain))
+    if kind == 'qd': return dict(a=q, a2=(18 + chain) if not a64 else (18 + chain))
+    return dict(a=q)
+
+def body(tab, names, chains, a64):
+    out = []
+    for i in range(N):
+        nm = names[i % len(names)]
+        fmt, kind = tab[nm]
+        c = (i // len(names)) % chains if chains > 1 else 0
+        out.append(fmt.format(**regs(kind, c, a64)))
+    return out
+
+def raw_tests(a64):
+    # load-to-use: load, g independent multiply-accumulates, then a use of the loaded data
+    T = []
+    if a64:
+        ld1, ld2 = 'ld1 {v18.4h}, [%[p]]', 'ld2 {v18.4h, v19.4h}, [%[p]]'
+        use, fill = 'add v20.4h, v20.4h, v18.4h', ['smlal v%d.4s, v16.4h, v0.h[1]' % (1 + i) for i in range(6)]
+        ldu, lda = 'ld1 {v18.4h}, [%[u]]', 'ld1 {v18.4h}, [%[p]]'
+        pinc, pstr = 'ld1 {v18.4h}, [%[q]], #8', 'st1 {v18.8b}, [%[q]], %[s]'
+    else:
+        ld1, ld2 = 'vld1.16 {d18}, [%[p]]', 'vld2.16 {d18, d19}, [%[p]]'
+        use, fill = 'vadd.i16 d20, d20, d18', ['vmlal.s16 q%d, d16, d0[1]' % (1 + i) for i in range(6)]
+        ldu, lda = 'vld1.16 {d18}, [%[u]]', 'vld1.16 {d18}, [%[p] :64]'
+        pinc, pstr = 'vld1.16 {d18}, [%[q]]!', 'vst1.8 {d18}, [%[q]], %[s]'
+    for nm, ld in (('vld1', ld1), ('vld2', ld2)):
+        for g in range(5):
+            T.append(('ldu_%s_gap%d' % (nm, g), [ld] + fill[:g] + [use]))
+    # result-to-use: a producer, g independent fillers, then a plain add that reads the result
+    # as an operand (not as an accumulator); shows when each result can be used
+    if a64:
+        prods = {'vadd_d16': ('add v18.4h, v17.4h, v17.4h', 'add v20.4h, v20.4h, v18.4h'),
+                 'vaddw': ('saddw v18.4s, v22.4s, v17.4h', 'add v20.4s, v20.4s, v18.4s'),
+                 'vshll': ('sshll v18.4s, v17.4h, #2', 'add v20.4s, v20.4s, v18.4s'),
+                 'vmull_lane': ('smull v18.4s, v17.4h, v0.h[1]', 'add v20.4s, v20.4s, v18.4s'),
+                 'vmlal_lane': ('smlal v18.4s, v17.4h, v0.h[1]', 'add v20.4s, v20.4s, v18.4s'),
+                 'vshrn': ('shrn v18.4h, v22.4s, #4', 'add v20.4h, v20.4h, v18.4h')}
+    else:
+        prods = {'vadd_d16': ('vadd.i16 d18, d17, d17', 'vadd.i16 d20, d20, d18'),
+                 'vaddw': ('vaddw.s16 q9, q11, d17', 'vadd.i32 q10, q10, q9'),
+                 'vshll': ('vshll.s16 q9, d17, #2', 'vadd.i32 q10, q10, q9'),
+                 'vmull_lane': ('vmull.s16 q9, d17, d0[1]', 'vadd.i32 q10, q10, q9'),
+                 'vmlal_lane': ('vmlal.s16 q9, d17, d0[1]', 'vadd.i32 q10, q10, q9'),
+                 'vshrn': ('vshrn.i32 d18, q11, #4', 'vadd.i16 d20, d20, d18')}
+    for nm, (prod, use2) in prods.items():
+        for g in range(5):
+            T.append(('rtu_%s_gap%d' % (nm, g), [prod] + fill[:g] + [use2]))
+    T.append(('thr_vld1_unaligned_crossline', [ldu]))
+    T.append(('thr_vld1_aligned_hint', [lda]))
+    T.append(('ldu_vld1_unaligned_gap0', [ldu, use]))
+    T.append(('thr_vld1_postinc', [pinc]))
+    T.append(('thr_vst1_postinc_stride', [pstr]))
+    return T
+
+def emit(a64):
+    tab = A64 if a64 else A32
+    tests = []
+    for nm in tab:
+        tests.append(('lat_' + nm, [nm], 1))
+        tests.append(('thr_' + nm, [nm], 7 if tab[nm][1] != 'r' else 4))
+    for x, y in PAIRS:
+        tests.append(('pair_%s+%s' % (x, y), [x, y], 7 if 'add_r' not in (x, y) else 4))
+    raws = raw_tests(a64)
+    clob = ', '.join('"v%d"' % i for i in range(32)) if a64 else ', '.join('"d%d"' % i for i in range(32))
+    clob += ', "x9", "x10", "x11", "x12"' if a64 else ', "r4", "r5", "r6", "r7"'
+    L = ['#include <stdio.h>', '#include <string.h>', '#include <stdlib.h>', '#include <stdint.h>',
+         'static int16_t buf[64] __attribute__((aligned(64)));']
+    for name, names, ch in tests:
+        b = body(tab, names, ch, a64)
+        fn = name.replace('+', '_')
+        L.append('static void t_%s(long it) { for (long i = 0; i < it; i++) __asm__ volatile(' % fn)
+        L += ['    "%s\\n\\t"' % s for s in b]
+        L.append('    : : [p] "r" (buf) : %s, "memory"); }' % clob)
+    # raw tests: the block repeated to N instructions (rounded down to whole blocks);
+    # q walks through a 4 KB buffer and is reset every pass, s is a stride
+    L.append('static uint8_t big[8192] __attribute__((aligned(64)));')
+    for name, blk in raws:
+        reps = max(1, N // len(blk)); b = blk * reps
+        L.append('static const int n_%s = %d;' % (name, len(b)))
+        L.append('static void t_%s(long it) { for (long i = 0; i < it; i++) { uint8_t *q = big; __asm__ volatile(' % name)
+        L += ['    "%s\\n\\t"' % s for s in b]
+        L.append('    : [q] "+r" (q) : [p] "r" (buf), [u] "r" ((char *) buf + 60), [s] "r" ((long) 48) : %s, "memory"); } }' % clob)
+    tests += [(n, None, None) for n, _ in raws]
+    L.append('int main(int argc, char **argv) { if (argc < 3) { puts("tests:");')
+    rawn = {n: max(1, N // len(b)) * len(b) for n, b in raws}
+    for name, _, _ in tests: L.append('  puts("%s %d");' % (name, rawn.get(name, N)))
+    L.append('  return 0; } long it = atol(argv[2]);')
+    for name, _, _ in tests:
+        L.append('  if (!strcmp(argv[1], "%s")) { t_%s(it); return 0; }' % (name, name.replace('+', '_')))
+    L.append('  return 1; }')
+    return '\n'.join(L) + '\n'
+
+open(sys.argv[1], 'w').write(emit(sys.argv[2] == '64'))
