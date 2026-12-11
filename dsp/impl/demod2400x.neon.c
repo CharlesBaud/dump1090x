@@ -204,13 +204,45 @@ void upsample8_neon(const int16_t * restrict p, int mirrored, const int16x4_t * 
     }
 }
 
+#if defined(__arm__)
+// ARMv7 (32-bit): the mirrored step in assembly, as upsample8_neon() then
+// interleave5_u8x8_neon(): out[5 * w + phase] for the 8 windows at p[2 * (0..14)].
+// The compilers' NEON code waits on results that the in-order Cortex-A53 (Pi 3) can't hide;
+// this order is made by sim/upsample_armv7_asm.py from costs measured on a Pi 3B, and the
+// 5 phases are put in order by table lookup (vtbl) rather than transposes (vtrn, 3 cycles
+// each on the A53). NOTES-demod2400x.md has the timings.
+// tab: pc0 mc0 pc1 mc1 pc2 (4 int16 each, 8-byte aligned)
+
+// Interleave indices: byte 5 * w + phase from the table B 0|4, B 2|A 2, B 1|3, A 0|4
+// (A = windows 0-3, B = 4-7, lanes 0-3 | 4-7 of each register); 32 + i = byte i of A 1|3
+static const uint8_t upsample_ilv5[40] __attribute__((aligned(8))) = {
+    24, 32, 12, 36, 28, 25, 33, 13, 37, 29, 26, 34, 14, 38, 30, 27, 35, 15, 39, 31,
+    0, 16, 8, 20, 4, 1, 17, 9, 21, 5, 2, 18, 10, 22, 6, 3, 19, 11, 23, 7 };
+
+static inline __attribute__((always_inline))
+void upsample8_armv7(const int16_t * p, const int16_t * tab, uint8_t * out)
+{
+    const int16_t *a = p;               // x[k] of window 0, stepped forward
+    const int16_t *b = p + 14;          // x[7] of window 0, stepped backward
+    const uint8_t *idx = upsample_ilv5;
+    __asm__ volatile(
+#include "dsp/helpers/demod2400x_upsample_armv7.h"
+        : [a] "+r" (a), [b] "+r" (b), [o] "+r" (out), [idx] "+r" (idx)
+        : [tab] "r" (tab), [four] "r" (4), [m4] "r" (-4)
+        : "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7",
+          "d8", "d9", "d10", "d11", "d12", "d13", "d14", "d15",
+          "d16", "d17", "d18", "d19", "d20", "d21", "d22", "d23",
+          "d24", "d25", "d26", "d27", "d28", "d29", "d30", "d31", "memory");
+}
+#endif
+
 #define UPSAMPLE_BLOCK 48 // Windows per block, multiple of 48: 5*48 outputs = 40 per phase
 
 // Upsample. GCC's scheduling before register allocation is off for this function: it moves
 // loads early, which keeps more values live and spills them (on ARMv7 it more than doubles
-// the stack traffic of the loop). Off, the upsampler is 9% faster on a Pi 3B with ARMv7 and
-// 31% with AArch64 (NOTES-demod2400x.md); other kernels are faster with it, so it is not a
-// file-wide flag.
+// the stack traffic of the loop). Off, the upsampler is 31% faster on a Pi 3B with AArch64,
+// and with ARMv7 (where the step is asm) 0.8% (NOTES-demod2400x.md); other kernels are
+// faster with it, so it is not a file-wide flag.
 // Clang has no optimize attribute (it warns, which -Werror makes an error), so GCC only
 #if defined(__GNUC__) && !defined(__clang__)
 __attribute__((optimize("no-schedule-insns")))
@@ -239,6 +271,16 @@ int STARCH_IMPL(upsample12, neon) (const int16_t * restrict in, int len, uint8_t
        { MM(1, 0), MM(1, 1), MM(1, 2), MM(1, 3) },
        { MM(2, 0), MM(2, 1), MM(2, 2), MM(2, 3) },
    };
+#if defined(__arm__)
+   // The asm step's coefficients, in the order it loads them: pc0 mc0 pc1 mc1 pc2
+   static const int16_t pmc_asm[5][4] __attribute__((aligned(8))) = {
+       { PM(0, 0), PM(0, 1), PM(0, 2), PM(0, 3) },
+       { MM(0, 0), MM(0, 1), MM(0, 2), MM(0, 3) },
+       { PM(1, 0), PM(1, 1), PM(1, 2), PM(1, 3) },
+       { MM(1, 0), MM(1, 1), MM(1, 2), MM(1, 3) },
+       { PM(2, 0), PM(2, 1), PM(2, 2), PM(2, 3) },
+   };
+#endif
 #undef PM
 #undef MM
    int16x4_t pc[3], mc[3];
@@ -252,6 +294,12 @@ int STARCH_IMPL(upsample12, neon) (const int16_t * restrict in, int len, uint8_t
    for (; n + UPSAMPLE_BLOCK <= nw; n += UPSAMPLE_BLOCK) {
        uint8_t tmp[5 * UPSAMPLE_BLOCK + 8] __attribute__((aligned(16))); // tmp[o - 5*n]
 
+#if defined(__arm__)
+       if (mirrored)
+           for (int w = 0; w < UPSAMPLE_BLOCK; w += 8)
+               upsample8_armv7(in + 2 * (n + w), pmc_asm[0], tmp + 5 * w);
+       else
+#endif
        for (int w = 0; w < UPSAMPLE_BLOCK; w += 8) {
            uint8x8_t ph[5];
            upsample8_neon(in + 2 * (n + w), mirrored, pc, mc, ph);

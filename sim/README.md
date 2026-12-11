@@ -22,6 +22,10 @@ Example, 2000 weak frames with a random +-100 kHz carrier offset:
   latencies, accumulator forwarding, pairing, loads) for an in-order core,
   AArch32 and AArch64; the Pi 3B results are in
   [NOTES-demod2400x.md](../NOTES-demod2400x.md). Need `perf`.
+* `upsample_armv7_asm.py`: writes `dsp/helpers/demod2400x_upsample_armv7.h`,
+  the ARMv7 asm for one 8-window upsampler step, ordered for the Cortex-A53
+  by a list scheduler that uses those measured costs. Rerun it after any
+  change; it prints the scheduler's cycle count per step.
 
 Coherent second pass (`-DDEMOD_2400X_COHERENT`): `coh_samples.py`,
 `coh_acq.py`, `coh_larger.py`, `coh_seg.py`, `coh_snr.py`, `coh_judge.py` and `coh_tables.py`, described in

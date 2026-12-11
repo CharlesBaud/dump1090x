@@ -6,6 +6,7 @@
 #   ldu_*   a load, g independent multiply-accumulates, then a use of the loaded data
 #   rtu_*   a producer, g independent multiply-accumulates, then an add reading its result
 #   thr_vld1_* / thr_vst1_*  alignment, cache-line crossing and post-increment
+#   (ARMv7) D-register pairing, vtrn/vzip/vuzp, vtbl/vtbx, vldm and 4-register vld1/vst1
 import sys
 N = 64
 A32 = {
@@ -102,6 +103,33 @@ def raw_tests(a64):
     for nm, (prod, use2) in prods.items():
         for g in range(5):
             T.append(('rtu_%s_gap%d' % (nm, g), [prod] + fill[:g] + [use2]))
+    if not a64:
+        # issue costs used by sim/upsample_armv7_asm.py (ARMv7 only): D-register pairs,
+        # permutes, table lookups, multi-register loads and stores; d16-d23 hold sources
+        T.append(('thr_vadd_d_2', ['vadd.i16 d%d, d16, d17' % i for i in range(8)]))
+        T.append(('thr_vsub_d_2', ['vsub.i16 d%d, d16, d17' % i for i in range(8)]))
+        T.append(('thr_vaddvsub_d', ['vadd.i16 d%d, d16, d17' % i if i % 2 == 0 else
+                                     'vsub.i16 d%d, d16, d17' % i for i in range(8)]))
+        T.append(('thr_vmlal_vadd_d', ['vmlal.s16 q%d, d16, d0[1]' % (4 + i // 2) if i % 2 == 0 else
+                                       'vadd.i16 d%d, d18, d19' % (20 + i // 2) for i in range(8)]))
+        T.append(('thr_vmov_d', ['vmov d%d, d16' % i for i in range(8)]))
+        T.append(('thr_vorr_d', ['vorr d%d, d16, d17' % i for i in range(8)]))
+        T.append(('thr_vtrn8_d', ['vtrn.8 d%d, d%d' % (2 * i, 2 * i + 1) for i in range(4)]))
+        T.append(('thr_vtrn32_d', ['vtrn.32 d%d, d%d' % (2 * i, 2 * i + 1) for i in range(4)]))
+        T.append(('thr_vtrn8_q', ['vtrn.8 q%d, q%d' % (2 * i, 2 * i + 1) for i in range(2)]))
+        T.append(('lat_vtrn8_d', ['vtrn.8 d0, d1']))
+        T.append(('thr_vzip8_d', ['vzip.8 d%d, d%d' % (2 * i, 2 * i + 1) for i in range(4)]))
+        T.append(('thr_vuzp8_d', ['vuzp.8 d%d, d%d' % (2 * i, 2 * i + 1) for i in range(4)]))
+        T.append(('thr_vtbl1', ['vtbl.8 d%d, {d16}, d20' % i for i in range(8)]))
+        T.append(('thr_vtbl4', ['vtbl.8 d%d, {d16-d19}, d20' % i for i in range(8)]))
+        T.append(('thr_vtbx1', ['vtbx.8 d%d, {d16}, d20' % i for i in range(8)]))
+        T.append(('thr_vtbx4', ['vtbx.8 d%d, {d16-d19}, d20' % i for i in range(8)]))
+        T.append(('lat_vtbl4', ['vtbl.8 d20, {d16-d19}, d20']))
+        T.append(('thr_vldm5', ['vldm %[p], {d0-d4}']))
+        T.append(('thr_vld1_4d', ['vld1.16 {d0-d3}, [%[p]]']))
+        T.append(('thr_vst1_4d', ['vst1.8 {d0-d3}, [%[q]]!']))
+        T.append(('thr_vcvt_vmull', ['vcvt.f32.u32 q%d, q%d' % (9 + i // 2, 9 + i // 2) if i % 2 == 0 else
+                                     'vmull.s16 q%d, d16, d0[1]' % (4 + i // 2) for i in range(8)]))
     T.append(('thr_vld1_unaligned_crossline', [ldu]))
     T.append(('thr_vld1_aligned_hint', [lda]))
     T.append(('ldu_vld1_unaligned_gap0', [ldu, use]))
