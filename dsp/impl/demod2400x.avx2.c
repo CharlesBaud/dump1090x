@@ -216,8 +216,11 @@ int STARCH_IMPL(upsample12, avx2) (const int16_t * restrict in, int len, uint8_t
 
 // Scalar preamble metric at p[0], 0 if below thres
 static inline __attribute__((always_inline))
-uint8_t preamble_metric1(const uint8_t * restrict p, unsigned thres)
+uint8_t preamble_metric1(const uint8_t * restrict p0, unsigned thres, unsigned floor)
 {
+    uint8_t p[16];
+    for (int k = 0; k < 16; k++)
+        p[k] = (uint8_t) MAX(p0[k], floor);
     unsigned minp = MIN(MIN(p[0], p[2]), MIN(p[7], p[9]));
     unsigned gap = p[1] + p[3] + p[4] + p[5] + p[6] + p[8] +
                    p[10] + p[11] + p[12] + p[13] + p[14] + p[15];
@@ -230,22 +233,22 @@ uint8_t preamble_metric1(const uint8_t * restrict p, unsigned thres)
 
 // Load 16 x uint8 and widen to 16 x uint16
 static inline __attribute__((always_inline))
-__m256i load_u8x16_u16_avx2(const uint8_t * restrict p)
+__m256i load_u8x16_u16_avx2(const uint8_t * restrict p, __m128i vfloor)
 {
-    return _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i *) p));
+    return _mm256_cvtepu8_epi16(_mm_max_epu8(_mm_loadu_si128((const __m128i *) p), vfloor));
 }
 
 // Widened sum of 4 consecutive samples, p[0..3] .. p[15..18]
 static inline __attribute__((always_inline))
-__m256i sum4_u8x16_avx2(const uint8_t * restrict p)
+__m256i sum4_u8x16_avx2(const uint8_t * restrict p, __m128i vfloor)
 {
-    return _mm256_add_epi16(_mm256_add_epi16(load_u8x16_u16_avx2(p + 0), load_u8x16_u16_avx2(p + 1)),
-                            _mm256_add_epi16(load_u8x16_u16_avx2(p + 2), load_u8x16_u16_avx2(p + 3)));
+    return _mm256_add_epi16(_mm256_add_epi16(load_u8x16_u16_avx2(p + 0, vfloor), load_u8x16_u16_avx2(p + 1, vfloor)),
+                            _mm256_add_epi16(load_u8x16_u16_avx2(p + 2, vfloor), load_u8x16_u16_avx2(p + 3, vfloor)));
 }
 
 // Preamble metrics for 16*n16 consecutive positions of one phase
 static inline __attribute__((always_inline))
-void preamble_metric_block_avx2(const uint8_t * restrict p, int n16, unsigned thres, uint8_t * restrict out)
+void preamble_metric_block_avx2(const uint8_t * restrict p, int n16, unsigned thres, unsigned floor, uint8_t * restrict out)
 {
     // Preamble detection
     // P G P G, G G G P, G P G G, G G G G
@@ -253,22 +256,23 @@ void preamble_metric_block_avx2(const uint8_t * restrict p, int n16, unsigned th
     // s4[11] for these 16 positions is s4[3] lanes 8-15, then lanes 0-7 of the next 16
 
     const __m128i vthres = _mm_set1_epi8((char) thres);
+    const __m128i vfloor = _mm_set1_epi8((char) floor);   // every sample at least the floor
     const __m256i twelve = _mm256_set1_epi16(12);
-    __m256i s4a = sum4_u8x16_avx2(p + 3);
+    __m256i s4a = sum4_u8x16_avx2(p + 3, vfloor);
 
     for (int k = 0; k < 16 * n16; k += 16, p += 16) {
-        const __m256i s4n = sum4_u8x16_avx2(p + 19);           // s4[3] of the next 16
+        const __m256i s4n = sum4_u8x16_avx2(p + 19, vfloor);           // s4[3] of the next 16
         const __m256i s4b = _mm256_permute2x128_si256(s4a, s4n, 0x21);
 
-        const __m256i gap = _mm256_add_epi16(_mm256_add_epi16(_mm256_add_epi16(load_u8x16_u16_avx2(p + 1), load_u8x16_u16_avx2(p + 8)),
-                                                              _mm256_add_epi16(load_u8x16_u16_avx2(p + 10), load_u8x16_u16_avx2(p + 15))),
+        const __m256i gap = _mm256_add_epi16(_mm256_add_epi16(_mm256_add_epi16(load_u8x16_u16_avx2(p + 1, vfloor), load_u8x16_u16_avx2(p + 8, vfloor)),
+                                                              _mm256_add_epi16(load_u8x16_u16_avx2(p + 10, vfloor), load_u8x16_u16_avx2(p + 15, vfloor))),
                                              _mm256_add_epi16(s4a, s4b));
         s4a = s4n;
 
-        const __m128i m8 = _mm_min_epu8(_mm_min_epu8(_mm_loadu_si128((const __m128i *) (p + 0)),
-                                                     _mm_loadu_si128((const __m128i *) (p + 2))),
-                                        _mm_min_epu8(_mm_loadu_si128((const __m128i *) (p + 7)),
-                                                     _mm_loadu_si128((const __m128i *) (p + 9))));
+        const __m128i m8 = _mm_min_epu8(_mm_min_epu8(_mm_max_epu8(_mm_loadu_si128((const __m128i *) (p + 0)), vfloor),
+                                                     _mm_max_epu8(_mm_loadu_si128((const __m128i *) (p + 2)), vfloor)),
+                                        _mm_min_epu8(_mm_max_epu8(_mm_loadu_si128((const __m128i *) (p + 7)), vfloor),
+                                                     _mm_max_epu8(_mm_loadu_si128((const __m128i *) (p + 9)), vfloor)));
 
         // (12 * minp - gap) >> 1, negative 0, saturated to 255; 0 below thres
         const __m256i v = _mm256_srli_epi16(_mm256_subs_epu16(_mm256_mullo_epi16(_mm256_cvtepu8_epi16(m8), twelve), gap), 1);
@@ -279,7 +283,7 @@ void preamble_metric_block_avx2(const uint8_t * restrict p, int n16, unsigned th
 }
 
 // Locate preamble
-int STARCH_IMPL(locate_preamble, avx2) (const uint8_t * restrict pp, int nt, unsigned thres, uint8_t * restrict mm)
+int STARCH_IMPL(locate_preamble, avx2) (const uint8_t * restrict pp, int nt, unsigned thres, unsigned floor, uint8_t * restrict mm)
 {
    int stride = NU_STRIDE(nt); // Stride
    int count[6];               // Number of positions to evaluate in each phase
@@ -311,7 +315,7 @@ int STARCH_IMPL(locate_preamble, avx2) (const uint8_t * restrict pp, int nt, uns
        uint8_t t[6][PREAMBLE_BLOCK];
 
        for (int j = 0; j < 6; j++)
-           preamble_metric_block_avx2(&pp[j*stride + i], n16, thres, t[j]);
+           preamble_metric_block_avx2(&pp[j*stride + i], n16, thres, floor, t[j]);
 
        // mm[6*(i+k) + j] = t[j][k]: interleave phases in pairs, then 3-way as 16-bit
        uint8_t * restrict mp = &mm[6*i];
@@ -340,7 +344,7 @@ int STARCH_IMPL(locate_preamble, avx2) (const uint8_t * restrict pp, int nt, uns
    // Remainder
    for (int j = 0; j < 6; j++)
        for (int k = i; k < count[j]; k++)
-           mm[6*k + j] = preamble_metric1(&pp[j*stride + k], thres);
+           mm[6*k + j] = preamble_metric1(&pp[j*stride + k], thres, floor);
 
    return METRIC_SIZE(nt);
 }

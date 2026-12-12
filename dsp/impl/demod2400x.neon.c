@@ -348,8 +348,11 @@ int STARCH_IMPL(upsample12, neon) (const int16_t * restrict in, int len, uint8_t
 
 // Scalar preamble metric at p[0], 0 if below thres
 static inline __attribute__((always_inline))
-uint8_t preamble_metric1(const uint8_t * restrict p, unsigned thres)
+uint8_t preamble_metric1(const uint8_t * restrict p0, unsigned thres, unsigned floor)
 {
+    uint8_t p[16];
+    for (int k = 0; k < 16; k++)
+        p[k] = (uint8_t) MAX(p0[k], floor);
     unsigned minp = MIN(MIN(p[0], p[2]), MIN(p[7], p[9]));
     unsigned gap = p[1] + p[3] + p[4] + p[5] + p[6] + p[8] +
                    p[10] + p[11] + p[12] + p[13] + p[14] + p[15];
@@ -379,7 +382,7 @@ uint8x8_t preamble_metric8_neon(const uint8x8_t minp, const uint16x8_t gap, cons
 
 // Preamble metrics for 16*n16 consecutive positions of one phase
 static inline __attribute__((always_inline))
-void preamble_metric_block_neon(const uint8_t * restrict p, int n16, unsigned thres, uint8_t * restrict out)
+void preamble_metric_block_neon(const uint8_t * restrict p, int n16, unsigned thres, unsigned floor, uint8_t * restrict out)
 {
     // Preamble detection
     // P G P G, G G G P, G P G G, G G G G
@@ -389,9 +392,10 @@ void preamble_metric_block_neon(const uint8_t * restrict p, int n16, unsigned th
     // p[0..47] as 3 loads per 16 positions (all inside the row: the search stops
     // 2 * LONG_FRAME before its end), the shifted views by vext
     const uint8x8_t vthres = vdup_n_u8((uint8_t) thres);
-    uint8x16_t qa = vld1q_u8(p), qb = vld1q_u8(p + 16);
+    const uint8x16_t vfloor = vdupq_n_u8((uint8_t) floor);     // every sample at least the floor
+    uint8x16_t qa = vmaxq_u8(vld1q_u8(p), vfloor), qb = vmaxq_u8(vld1q_u8(p + 16), vfloor);
     for (int k = 0; k < 16 * n16; k += 16, p += 16) {
-        const uint8x16_t qc = vld1q_u8(p + 32);
+        const uint8x16_t qc = vmaxq_u8(vld1q_u8(p + 32), vfloor);
 #ifdef PREAMBLE_PREFETCH
         __builtin_prefetch(p + 32 + PREAMBLE_PREFETCH);    // a hint: past the row's end is harmless
 #endif
@@ -419,7 +423,7 @@ void preamble_metric_block_neon(const uint8_t * restrict p, int n16, unsigned th
 }
 
 // Locate preamble
-int STARCH_IMPL(locate_preamble, neon) (const uint8_t * restrict pp, int nt, unsigned thres, uint8_t * restrict mm)
+int STARCH_IMPL(locate_preamble, neon) (const uint8_t * restrict pp, int nt, unsigned thres, unsigned floor, uint8_t * restrict mm)
 {
    int stride = NU_STRIDE(nt); // Stride
    int count[6];               // Number of positions to evaluate in each phase
@@ -439,7 +443,7 @@ int STARCH_IMPL(locate_preamble, neon) (const uint8_t * restrict pp, int nt, uns
        uint8_t t[6][PREAMBLE_BLOCK];
 
        for (int j = 0; j < 6; j++)
-           preamble_metric_block_neon(&pp[j*stride + i], n16, thres, t[j]);
+           preamble_metric_block_neon(&pp[j*stride + i], n16, thres, floor, t[j]);
 
        // mm[6*(i+k) + j] = t[j][k]: interleave phases in pairs, then 3-way as 16-bit
        uint8_t * restrict mp = &mm[6*i];
@@ -459,7 +463,7 @@ int STARCH_IMPL(locate_preamble, neon) (const uint8_t * restrict pp, int nt, uns
    // Remainder
    for (int j = 0; j < 6; j++)
        for (int k = i; k < count[j]; k++)
-           mm[6*k + j] = preamble_metric1(&pp[j*stride + k], thres);
+           mm[6*k + j] = preamble_metric1(&pp[j*stride + k], thres, floor);
 
    return METRIC_SIZE(nt);
 }

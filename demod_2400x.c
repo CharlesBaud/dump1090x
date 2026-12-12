@@ -107,14 +107,14 @@ static unsigned bitErrors(const uint8_t *a, const uint8_t *b, int bits)
 
 // The 12 MHz samples are 8-bit log powers (demod_log8()), whatever USE_MAGNITUDE says
 #ifndef PEAMBLE_THRES
-#define PEAMBLE_THRES 64      // (12 L(minp) - sum L(gaps)) / 2, see demod2400x_dsp.h
+#define PEAMBLE_THRES 48      // (12 L(minp) - sum L(gaps)) / 2, see demod2400x_dsp.h
 #endif
 // A peak is decoded only if its preamble metric plus twice the decode_bits() quality of
 // its first 56 bits (at the peak, before bestPhase()) reaches this: at this preamble
 // level most peaks are noise, and 56 Manchester bits tell a frame from noise far better
 // than the 4 preamble pulses alone, whatever its DF
 #ifndef FRAME_THRES
-#define FRAME_THRES 285
+#define FRAME_THRES 270
 #endif
 #ifndef DATA_THRES
 #define DATA_THRES    65      // decode_bits() quality, see demod2400x_dsp.h
@@ -776,6 +776,29 @@ static int emitFrame(const struct mag_buf *mag, const struct candidate *c,
 }
 
 
+// Noise floor for the preamble search: the median 12 MHz log power of the piece (every
+// 16th sample of the first phase row; mostly noise), less PREAMBLE_FLOOR_MARGIN log steps
+// (16: 6 dB). locate_preamble() counts every sample as at least this, so a gap sample in a
+// deep noise fade can't lift the metric of noise; a real preamble's gaps are not that low.
+// A margin of 255 or more turns it off (floor 0: the metric as before)
+#ifndef PREAMBLE_FLOOR_MARGIN
+#define PREAMBLE_FLOOR_MARGIN 16
+#endif
+static unsigned preambleFloor(const uint8_t *udata, int nt)
+{
+    unsigned hist[256] = { 0 }, n = 0;
+    const int len = (nt + 5) / 6;           // the first row
+    for (int i = 0; i < len; i += 16) {
+        hist[udata[i]]++;
+        n++;
+    }
+    unsigned med = 0;
+    for (unsigned c = 0; med < 255 && (c += hist[med]) < (n + 1) / 2; med++)
+        ;
+    return med > PREAMBLE_FLOOR_MARGIN ? med - PREAMBLE_FLOOR_MARGIN : 0;
+}
+
+
 // Search the metric for preambles and decode them. Only peaks at positions
 // 1..limit belong to this buffer; later ones are in the next buffer's overlap
 // and are searched there, so nothing is decoded twice.
@@ -868,7 +891,7 @@ static void demodulateBlock(struct mag_buf *mag, struct staticdata_t *st, uint16
 #endif
 
    // Locate possible preambles
-   int mlen = starch_locate_preamble(st->udata, ulen, PEAMBLE_THRES, st->metric);   // metric < PEAMBLE_THRES is 0
+   int mlen = starch_locate_preamble(st->udata, ulen, PEAMBLE_THRES, preambleFloor(st->udata, ulen), st->metric);   // metric < PEAMBLE_THRES is 0
 #ifdef CHECK_METRIC
    checkMetric(st->metric, mlen);
 #endif

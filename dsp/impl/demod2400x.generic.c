@@ -105,8 +105,11 @@ int STARCH_IMPL(upsample12, generic) (const int16_t * restrict in, int len, uint
 }
 
 
-// Locate preamble
-int STARCH_IMPL(locate_preamble, generic) (const uint8_t * restrict pp, int nt, unsigned thres, uint8_t * restrict mm)
+// Locate preamble. Every sample counts as at least 'floor' (the caller's noise floor less a
+// margin): in the log domain one gap sample in a deep noise fade would pull the gap sum far
+// down and lift the metric of noise. Clamping the pulses too gives the same metric (a pulse
+// below the floor makes it 0 either way), so every sample is clamped once
+int STARCH_IMPL(locate_preamble, generic) (const uint8_t * restrict pp, int nt, unsigned thres, unsigned floor, uint8_t * restrict mm)
 {
     int stride = NU_STRIDE(nt);
 
@@ -120,25 +123,28 @@ int STARCH_IMPL(locate_preamble, generic) (const uint8_t * restrict pp, int nt, 
         plen -= 2 * LONG_FRAME;
 
         for (int i = 0; i < plen - 15; i++) {
+            uint8_t q[16];
+            for (int k = 0; k < 16; k++)
+                q[k] = (uint8_t) MAX(p[k], floor);
 
             unsigned minp =
                 MIN(
-                    MIN(p[0], p[2]),
-                    MIN(p[7], p[9])
+                    MIN(q[0], q[2]),
+                    MIN(q[7], q[9])
                 );
             unsigned gap =
-                p[ 1] +
-                p[ 3] +
-                p[ 4] +
-                p[ 5] +
-                p[ 6] +
-                p[ 8] +
-                p[10] +
-                p[11] +
-                p[12] +
-                p[13] +
-                p[14] +
-                p[15];
+                q[1] +
+                q[3] +
+                q[4] +
+                q[5] +
+                q[6] +
+                q[8] +
+                q[10] +
+                q[11] +
+                q[12] +
+                q[13] +
+                q[14] +
+                q[15];
 
             unsigned v = 12 * minp > gap ? MIN((12 * minp - gap) >> 1, 255u) : 0;   // negative: 0
             *mp = v < thres ? 0 : (uint8_t) v;

@@ -198,7 +198,7 @@ extern starch_upsample12_regentry starch_upsample12_registry[];
 starch_upsample12_regentry * starch_upsample12_select();
 void starch_upsample12_set_wisdom( const char * const * received_wisdom );
 
-typedef int (* starch_locate_preamble_ptr) ( const uint8_t * arg0, int arg1, unsigned arg2, uint8_t * arg3 );
+typedef int (* starch_locate_preamble_ptr) ( const uint8_t * arg0, int arg1, unsigned arg2, unsigned arg3, uint8_t * arg4 );
 extern starch_locate_preamble_ptr starch_locate_preamble;
 
 typedef struct {
@@ -280,7 +280,7 @@ void starch_find_peaks_set_wisdom( const char * const * received_wisdom );
 int cpu_supports_armv7_neon_vfpv4 (void);
 void starch_weakest_bits_generic_armv7a_neon_vfpv4 ( const uint32_t * arg0, unsigned arg1, uint32_t arg2, uint32_t * arg3, unsigned * arg4 );
 int starch_upsample12_generic_armv7a_neon_vfpv4 ( const int16_t * arg0, int arg1, uint8_t * arg2 );
-int starch_locate_preamble_generic_armv7a_neon_vfpv4 ( const uint8_t * arg0, int arg1, unsigned arg2, uint8_t * arg3 );
+int starch_locate_preamble_generic_armv7a_neon_vfpv4 ( const uint8_t * arg0, int arg1, unsigned arg2, unsigned arg3, uint8_t * arg4 );
 void starch_iqdata_conv_uc8_generic_armv7a_neon_vfpv4 ( const uc8_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5 );
 void starch_iqdata_conv_sc16_generic_armv7a_neon_vfpv4 ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5 );
 void starch_iqdata_conv_sc16q11_generic_armv7a_neon_vfpv4 ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5 );
@@ -306,7 +306,7 @@ void starch_magnitude_sc16_exact_float_armv7a_neon_vfpv4 ( const sc16_t * arg0, 
 void starch_magnitude_uc8_neon_vrsqrte_armv7a_neon_vfpv4 ( const uc8_t * arg0, uint16_t * arg1, unsigned arg2 );
 void starch_find_peaks_neon_armv7a_neon_vfpv4 ( const uint8_t * arg0, unsigned arg1, unsigned arg2, unsigned arg3, uint32_t * arg4, unsigned * arg5 );
 int starch_upsample12_neon_armv7a_neon_vfpv4 ( const int16_t * arg0, int arg1, uint8_t * arg2 );
-int starch_locate_preamble_neon_armv7a_neon_vfpv4 ( const uint8_t * arg0, int arg1, unsigned arg2, uint8_t * arg3 );
+int starch_locate_preamble_neon_armv7a_neon_vfpv4 ( const uint8_t * arg0, int arg1, unsigned arg2, unsigned arg3, uint8_t * arg4 );
 void starch_iqdata_conv_uc8_neon_armv7a_neon_vfpv4 ( const uc8_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5 );
 void starch_iqdata_conv_sc16_neon_armv7a_neon_vfpv4 ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5 );
 void starch_iqdata_conv_sc16q11_neon_armv7a_neon_vfpv4 ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5 );
@@ -326,7 +326,7 @@ int starch_read_wisdom (const char * path);
 int cpu_supports_armv8_simd (void);
 void starch_weakest_bits_generic_armv8_neon_simd ( const uint32_t * arg0, unsigned arg1, uint32_t arg2, uint32_t * arg3, unsigned * arg4 );
 int starch_upsample12_generic_armv8_neon_simd ( const int16_t * arg0, int arg1, uint8_t * arg2 );
-int starch_locate_preamble_generic_armv8_neon_simd ( const uint8_t * arg0, int arg1, unsigned arg2, uint8_t * arg3 );
+int starch_locate_preamble_generic_armv8_neon_simd ( const uint8_t * arg0, int arg1, unsigned arg2, unsigned arg3, uint8_t * arg4 );
 void starch_iqdata_conv_uc8_generic_armv8_neon_simd ( const uc8_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5 );
 void starch_iqdata_conv_sc16_generic_armv8_neon_simd ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5 );
 void starch_iqdata_conv_sc16q11_generic_armv8_neon_simd ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5 );
@@ -352,7 +352,7 @@ void starch_magnitude_sc16_exact_float_armv8_neon_simd ( const sc16_t * arg0, ui
 void starch_magnitude_uc8_neon_vrsqrte_armv8_neon_simd ( const uc8_t * arg0, uint16_t * arg1, unsigned arg2 );
 void starch_find_peaks_neon_armv8_neon_simd ( const uint8_t * arg0, unsigned arg1, unsigned arg2, unsigned arg3, uint32_t * arg4, unsigned * arg5 );
 int starch_upsample12_neon_armv8_neon_simd ( const int16_t * arg0, int arg1, uint8_t * arg2 );
-int starch_locate_preamble_neon_armv8_neon_simd ( const uint8_t * arg0, int arg1, unsigned arg2, uint8_t * arg3 );
+int starch_locate_preamble_neon_armv8_neon_simd ( const uint8_t * arg0, int arg1, unsigned arg2, unsigned arg3, uint8_t * arg4 );
 void starch_iqdata_conv_uc8_neon_armv8_neon_simd ( const uc8_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5 );
 void starch_iqdata_conv_sc16_neon_armv8_neon_simd ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5 );
 void starch_iqdata_conv_sc16q11_neon_armv8_neon_simd ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5 );
@@ -371,7 +371,7 @@ int starch_read_wisdom (const char * path);
 #ifdef STARCH_FLAVOR_GENERIC
 void starch_weakest_bits_generic_generic ( const uint32_t * arg0, unsigned arg1, uint32_t arg2, uint32_t * arg3, unsigned * arg4 );
 int starch_upsample12_generic_generic ( const int16_t * arg0, int arg1, uint8_t * arg2 );
-int starch_locate_preamble_generic_generic ( const uint8_t * arg0, int arg1, unsigned arg2, uint8_t * arg3 );
+int starch_locate_preamble_generic_generic ( const uint8_t * arg0, int arg1, unsigned arg2, unsigned arg3, uint8_t * arg4 );
 void starch_iqdata_conv_uc8_generic_generic ( const uc8_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5 );
 void starch_iqdata_conv_sc16_generic_generic ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5 );
 void starch_iqdata_conv_sc16q11_generic_generic ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5 );
@@ -402,7 +402,7 @@ int starch_read_wisdom (const char * path);
 int cpu_supports_avx2 (void);
 void starch_weakest_bits_generic_x86_avx2 ( const uint32_t * arg0, unsigned arg1, uint32_t arg2, uint32_t * arg3, unsigned * arg4 );
 int starch_upsample12_generic_x86_avx2 ( const int16_t * arg0, int arg1, uint8_t * arg2 );
-int starch_locate_preamble_generic_x86_avx2 ( const uint8_t * arg0, int arg1, unsigned arg2, uint8_t * arg3 );
+int starch_locate_preamble_generic_x86_avx2 ( const uint8_t * arg0, int arg1, unsigned arg2, unsigned arg3, uint8_t * arg4 );
 void starch_iqdata_conv_uc8_generic_x86_avx2 ( const uc8_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5 );
 void starch_iqdata_conv_sc16_generic_x86_avx2 ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5 );
 void starch_iqdata_conv_sc16q11_generic_x86_avx2 ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5 );
@@ -426,7 +426,7 @@ void starch_magnitude_power_uc8_lookup_unroll_4_x86_avx2 ( const uc8_t * arg0, u
 void starch_magnitude_sc16_exact_u32_x86_avx2 ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2 );
 void starch_magnitude_sc16_exact_float_x86_avx2 ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2 );
 int starch_upsample12_avx2_x86_avx2 ( const int16_t * arg0, int arg1, uint8_t * arg2 );
-int starch_locate_preamble_avx2_x86_avx2 ( const uint8_t * arg0, int arg1, unsigned arg2, uint8_t * arg3 );
+int starch_locate_preamble_avx2_x86_avx2 ( const uint8_t * arg0, int arg1, unsigned arg2, unsigned arg3, uint8_t * arg4 );
 void starch_iqdata_conv_uc8_avx2_x86_avx2 ( const uc8_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5 );
 void starch_iqdata_conv_sc16_avx2_x86_avx2 ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5 );
 void starch_iqdata_conv_sc16q11_avx2_x86_avx2 ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5 );
