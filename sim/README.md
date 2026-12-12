@@ -24,13 +24,18 @@ Example, 2000 weak frames with a random +-100 kHz carrier offset:
   [NOTES-demod2400x.md](../NOTES-demod2400x.md). Need `perf`.
 * `a53_model.py`: those costs as a model of the Cortex-A53 (result latencies,
   issue cycles, aligned and misaligned loads, dual issue), each figure with
-  the test that measured it; refine it when a test does.
+  the test that measured it; refine it when a test does. Also the list
+  scheduler and cycle-by-cycle trace the asm generators share (`Block`).
 * `upsample_armv7_asm.py`: writes `dsp/helpers/demod2400x_upsample_armv7.h`,
   the ARMv7 asm for 3 upsampler steps (24 windows), ordered for the
   Cortex-A53 by a list scheduler that uses `a53_model.py`. Rerun it after any
   change; it prints the scheduler's cycle count per step, and with a second
   file name writes the schedule cycle by cycle (issue, pairs, idle cycles
   and what they wait for).
+* `coh_chips_armv7_asm.py aligned|shifted out.h [trace.txt]`: writes
+  `dsp/helpers/demod2400x_coh_chips_armv7_aligned.h` and `_shifted.h`, the
+  ARMv7 asm for the coherent pass's chip filter (5 steps of 4 chips of one
+  tap set), for samples 8-byte aligned or 4 bytes off; scheduled the same way.
 
 Coherent second pass (`-DDEMOD_2400X_COHERENT`): `coh_samples.py`,
 `coh_acq.py`, `coh_larger.py`, `coh_seg.py`, `coh_snr.py`, `coh_judge.py` and `coh_tables.py`, described in

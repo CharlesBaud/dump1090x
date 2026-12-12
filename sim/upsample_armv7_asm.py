@@ -11,8 +11,7 @@
 # table of the model's schedule: issue cycle, dual-issued pairs, idle cycles and their cause.
 # The maths is upsample_sums4_neon() + log8_u8x8_neon() + interleave5_u8x8_neon() in
 # demod2400x.neon.c; bit-exact with them (starch-benchmark -V).
-import os, re, sys
-from collections import Counter
+import os, sys
 sys.dont_write_bytecode = True                          # no __pycache__ in the tree
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import a53_model as M
@@ -144,106 +143,11 @@ for STEP in range(NSTEP):
     e("vst1.8 {d28}, [%[o]]!", "store out[32..39]")
 
 
-# ---- dependencies between instructions (registers d0-d31 and named operands) ----
-def dregs(tok):
-    out = []
-    for m in re.finditer(r'\b([dq])(\d+)\b', tok):
-        n = int(m.group(2)); out += [n] if m.group(1) == 'd' else [2 * n, 2 * n + 1]
-    return out
-def dlist(lst):                                        # "d16-d19" or "d18, d19"
-    m = re.match(r'\s*d(\d+)-d(\d+)', lst)
-    if m: return list(range(int(m.group(1)), int(m.group(2)) + 1))
-    return [int(x) for x in re.findall(r'd(\d+)', lst)]
-def parse(ins):
-    """(base op, registers written, registers read, kind)"""
-    op, rest = ins.split(None, 1)
-    base = op.split('.')[0]
-    named = ['r:' + n for n in re.findall(r'%\[(\w+)\]', rest)]
-    if base == 'pld': return base, set(), {named[0]}, 'int'
-    if base == 'add': return base, {named[0]}, {named[1]}, 'int'
-    if base in ('vldm', 'vld1', 'vld2', 'vst1'):
-        regs = set(dlist(rest[rest.index('{') + 1:rest.index('}')]))
-        after = rest[rest.index(']'):]
-        wb = {named[0]} if (', %[' in after or after.rstrip().endswith('!')) else set()
-        if base == 'vst1': return base, wb, regs | set(named), 'st'
-        return base, regs | wb, set(named), 'ld'
-    ops = [x.strip() for x in rest.split(',')]
-    dst = set(dregs(ops[0]))
-    if base in ('vtbl', 'vtbx'):
-        src = set(dlist(rest[rest.index('{') + 1:rest.index('}')])) | set(dregs(rest[rest.index('}'):]))
-        return base, dst, src | (dst if base == 'vtbx' else set()), 'alu'
-    src = set()
-    for x in ops[1:]: src.update(dregs(x))
-    if base in ('vmlal', 'vmla'): src |= dst           # accumulator
-    return base, dst, src, 'alu'
-
-P = [parse(x) for x in L]
-n = len(L)
-preds = [set() for _ in range(n)]                      # RAW, WAR, WAW; stores in order
-last_w, readers = {}, {}
-for i, (b, w, r, kind) in enumerate(P):
-    for x in r:
-        if x in last_w: preds[i].add(last_w[x])
-    for x in w:
-        if x in last_w: preds[i].add(last_w[x])
-        preds[i].update(readers.get(x, ()))
-    for x in r: readers.setdefault(x, []).append(i)
-    for x in w: last_w[x] = i; readers[x] = []
-    if kind == 'st': preds[i].update(j for j in range(i) if P[j][3] == 'st')
-
-# ---- Cortex-A53 costs: a53_model.py ----
-def issue(i): return M.issue(P[i][0], L[i], ALN[i])
-# a multiply-accumulate straight after one on the same accumulator (accumulator forwarding)
-def acc_chain(j, i):
-    return P[j][0] in M.ACC_OPS and P[i][0] in ('vmlal', 'vmla') and P[i][1] and P[i][1] <= P[j][1]
-# a D-register instruction that can dual issue (4-byte aligned: hence the .balign at the start)
-def dsimple(i): return P[i][0] in M.DPAIR and L[i].split(None, 1)[1].lstrip().startswith('d')
-
-def ready_at(i, done, prev):
-    ready = 0
-    for p in preds[i]:
-        if not (P[p][1] & P[i][2]):                    # WAR/WAW: order only
-            ready = max(ready, done[p] + 1); continue
-        if P[p][0].startswith('vld') and all(isinstance(x, str) for x in P[p][1] & P[i][2]):
-            lat = M.WB_LAT                             # only the post-incremented address
-        elif acc_chain(p, i) and p == prev:
-            lat = M.ACC_FORWARD
-        else:
-            lat = M.LAT[P[p][0]]
-        ready = max(ready, done[p] + lat)
-    return ready
-
-def schedule(in_order):
-    """Greedy list scheduling: each cycle, the first instruction (within the next 40) whose
-    inputs are ready; in_order = the written order, for comparison. Returns order, cycles."""
-    done, out, left = {}, [], list(range(n))
-    t, prev, slot = 0, None, None
-    while left:
-        cand = left[:1] if in_order else left[:40]
-        if slot is not None:                           # second of a D-register pair, same cycle
-            pair = next((c for c in cand if all(p in done for p in preds[c]) and prev not in preds[c]
-                         and dsimple(c) and ready_at(c, done, prev) <= slot), None)
-            s0, slot = slot, None
-            if pair is not None:
-                done[pair] = s0; out.append(pair); left.remove(pair); prev = pair
-                continue
-        best = None
-        for c in cand:
-            if any(p not in done for p in preds[c]): continue
-            r = ready_at(c, done, prev)
-            if r <= t: best = (c, t); break
-            if best is None or r < best[1]: best = (c, r)
-        if best is None: t += 1; continue
-        i, t = best
-        done[i] = t; out.append(i); left.remove(i); prev = i
-        if dsimple(i): slot = t
-        t += issue(i)
-    return out, t
-
-o0, t0 = schedule(True)
-o1, t1 = schedule(False)
+B = M.Block(L, C, ALN)
+o0, t0 = B.schedule(True)
+o1, t1 = B.schedule(False)
 print("cycles per step (model): as written %d, scheduled %d; %d instructions for %d steps"
-      % (t0 / NSTEP, t1 / NSTEP, n, NSTEP), file=sys.stderr)
+      % (t0 / NSTEP, t1 / NSTEP, B.n, NSTEP), file=sys.stderr)
 
 HEAD = """\
         // Generated by sim/upsample_armv7_asm.py, do not edit. 3 steps of upsample12 (8 windows
@@ -257,53 +161,6 @@ HEAD = """\
         // d5-d7    group A results until the interleave
         // d16-d28  interleave indices and output (once the tap sums are done)
 """
-w = max(len(L[i]) for i in o1) + 6
-with open(sys.argv[1], 'w') as f:
-    f.write(HEAD)
-    f.write('        %-*s // %s\n' % (w, '".balign 4\\n\\t"', "4-byte aligned, so NEON pairs can dual issue"))
-    for i in o1:
-        f.write('        %-*s // %s\n' % (w, '"%s\\n\\t"' % L[i], C[i]))
-# ---- cycle-by-cycle table of the schedule (the model's view) ----
-def trace(order, path, title):
-    done = {}; t = 0; prev = None; slot = None; rows = []
-    for i in order:
-        r = ready_at(i, done, prev)
-        if slot is not None and dsimple(i) and r <= slot and prev not in preds[i]:
-            done[i] = slot; rows[-1][2] = i; slot = None; prev = i; continue
-        slot = None
-        wait = max(0, r - t)
-        why = ''
-        if wait:   # the input that arrives last
-            p = max((p for p in preds[i]), key=lambda p: done[p] + (M.LAT[P[p][0]] if P[p][1] & P[i][2] else 1))
-            why = 'waits for #%d %s' % (p, L[p].split()[0])
-        t = max(t, r); done[i] = t; prev = i
-        rows.append([t, i, None, wait, why, issue(i)])
-        if dsimple(i): slot = t
-        t += issue(i)
-    pos = {i: k for k, i in enumerate(order)}
-    w = 38
-    with open(path, 'w') as f:
-        f.write('%s\n' % title)
-        f.write('Cortex-A53 model (sim/a53_timing.py costs): one row per issue cycle.\n')
-        f.write('cyc  = cycle the instruction issues; busy = cycles it holds the NEON issue slot\n')
-        f.write('pair = a second D-register instruction issued in the same cycle\n')
-        f.write('idle = cycles lost waiting for an input (latency not hidden)\n')
-        f.write('#n   = instruction number in the generated order\n\n')
-        f.write('%4s %4s  %-*s %4s  %-*s %4s  %s\n' % ('cyc', '#', w, 'instruction', 'busy', w, 'pair', 'idle', 'comment / wait'))
-        f.write('-' * 150 + '\n')
-        for t_, i, j, wait, why, iss in rows:
-            if wait: f.write('%4s %4s  %-*s\n' % ('', '', w, '  .. idle %d cycle%s (%s)' % (wait, 's' if wait > 1 else '', why)))
-            pj = L[j] if j is not None else ''
-            f.write('%4d %4d  %-*s %4s  %-*s %4s  %s\n' % (t_, pos[i], w, L[i], iss, w, pj, '',
-                    C[i] + ('  ||  ' + C[j] if j is not None else '')))
-        idle = sum(r[3] for r in rows); pairs = sum(1 for r in rows if r[2] is not None)
-        f.write('-' * 150 + '\n')
-        f.write('total %d cycles, %d instructions, %d pairs, %d idle cycles\n' % (t, len(order), pairs, idle))
-        cyc = Counter(); cnt = Counter()
-        for r in rows:
-            b = P[r[1]][0]; cnt[b] += 1; cyc[b] += r[5]
-            if r[2] is not None: cnt[P[r[2]][0]] += 1
-        f.write('\nissue cycles by instruction (a paired one adds none):\n')
-        for b, c in cyc.most_common(): f.write('  %-7s %3d instr %5.1f cycles\n' % (b, cnt[b], c))
+B.write(sys.argv[1], HEAD, o1)
 if len(sys.argv) > 2:
-    trace(o1, sys.argv[2], 'upsample24_armv7: %d steps of upsample12, as scheduled' % NSTEP)
+    B.trace(o1, sys.argv[2], 'upsample24_armv7: %d steps of upsample12, as scheduled' % NSTEP)

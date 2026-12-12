@@ -148,6 +148,12 @@ def raw_tests(a64):
         T.append(('thr_vld2q_al', ['vld2.16 {d8-d11}, [%[p]]']))
         T.append(('thr_vld2q_off4', ['vld2.16 {d8-d11}, [%[m]]']))
         T.append(('thr_vld2_postinc', ['vld2.16 {d8, d9}, [%[q]]!']))
+        # used by sim/coh_chips_armv7_asm.py: |I|, |Q| and the running maximum
+        T.append(('thr_vabs_q', ['vabs.s32 q%d, q8' % i for i in range(4)]))
+        T.append(('lat_vabs_q', ['vabs.s32 q8, q8']))
+        T.append(('thr_vmax_d', ['vmax.u32 d%d, d16, d17' % i for i in range(8)]))
+        T.append(('thr_vmax_q', ['vmax.u32 q%d, q8, q9' % i for i in range(4)]))
+        T.append(('lat_vmax_d', ['vmax.u32 d16, d16, d17']))
         T.append(('thr_vcvt_vmull', ['vcvt.f32.u32 q%d, q%d' % (9 + i // 2, 9 + i // 2) if i % 2 == 0 else
                                      'vmull.s16 q%d, d16, d0[1]' % (4 + i // 2) for i in range(8)]))
     T.append(('thr_vld1_unaligned_crossline', [ldu]))
