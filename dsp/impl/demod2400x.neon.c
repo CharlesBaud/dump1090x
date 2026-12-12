@@ -358,7 +358,15 @@ uint8_t preamble_metric1(const uint8_t * restrict p, unsigned thres)
     return v < thres ? 0 : (uint8_t) v;
 }
 
-#define PREAMBLE_BLOCK 64 // Positions per phase per block, multiple of 16
+// Positions per phase per block, multiple of 16. ARMv7 (in-order Cortex-A53): longer runs
+// per row and a prefetch 256 bytes ahead, as the six rows defeat its own prefetcher (Pi 3B
+// 32-bit: kernel -13.6%). Both are slower on AArch64 (Pi 4 and Pi 5), which keeps 64.
+#if defined(__arm__)
+#define PREAMBLE_BLOCK 1024
+#define PREAMBLE_PREFETCH 256
+#else
+#define PREAMBLE_BLOCK 64
+#endif
 
 // (12 * minp - gap) >> 1 saturated to 0..255, 0 below thres, for 8 positions
 static inline __attribute__((always_inline))
@@ -384,6 +392,9 @@ void preamble_metric_block_neon(const uint8_t * restrict p, int n16, unsigned th
     uint8x16_t qa = vld1q_u8(p), qb = vld1q_u8(p + 16);
     for (int k = 0; k < 16 * n16; k += 16, p += 16) {
         const uint8x16_t qc = vld1q_u8(p + 32);
+#ifdef PREAMBLE_PREFETCH
+        __builtin_prefetch(p + 32 + PREAMBLE_PREFETCH);    // a hint: past the row's end is harmless
+#endif
 #define V(n) ((n) < 16 ? vextq_u8(qa, qb, (n) & 15) : vextq_u8(qb, qc, (n) & 15))
         const uint8x16_t v0 = qa, v1 = V(1), v2 = V(2), v3 = V(3), v4 = V(4), v5 = V(5), v6 = V(6);
         const uint8x16_t v7 = V(7), v8 = V(8), v9 = V(9), v10 = V(10), v15 = V(15);
