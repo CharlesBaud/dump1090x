@@ -69,6 +69,7 @@ static struct {
     int *gains;
     int gain_steps;
     int current_gain;
+    uint32_t tuner_bandwidth;
 } RTLSDR;
 
 //
@@ -87,6 +88,7 @@ void rtlsdrInitConfig()
     RTLSDR.gains = NULL;
     RTLSDR.gain_steps = 0;
     RTLSDR.current_gain = 0;
+    RTLSDR.tuner_bandwidth = 0;
 }
 
 static void show_rtlsdr_devices()
@@ -157,6 +159,7 @@ void rtlsdrShowHelp()
     printf("--enable-agc             enable digital AGC (not tuner AGC!)\n");
     printf("--ppm <correction>       set oscillator frequency correction in PPM\n");
     printf("--direct <0|1|2>         set direct sampling mode\n");
+    printf("--tuner-bandwidth <hz>   set the tuner IF filter bandwidth (default: chosen by librtlsdr)\n");
     printf("\n");
 }
 
@@ -171,6 +174,8 @@ bool rtlsdrHandleOption(int argc, char **argv, int *jptr)
         RTLSDR.ppm_error = atoi(argv[++j]);
     } else if (!strcmp(argv[j], "--direct") && more) {
         RTLSDR.direct_sampling = atoi(argv[++j]);
+    } else if (!strcmp(argv[j], "--tuner-bandwidth") && more) {
+        RTLSDR.tuner_bandwidth = (uint32_t) strtoul(argv[++j], NULL, 10);
     } else {
         return false;
     }
@@ -277,6 +282,13 @@ bool rtlsdrOpen(void)
     rtlsdr_set_freq_correction(RTLSDR.dev, RTLSDR.ppm_error);
     rtlsdr_set_center_freq(RTLSDR.dev, Modes.freq);
     rtlsdr_set_sample_rate(RTLSDR.dev, (unsigned)Modes.sample_rate);
+    // after the sample rate (without this, librtlsdr matches the filter to the rate)
+    if (RTLSDR.tuner_bandwidth) {
+        if (rtlsdr_set_tuner_bandwidth(RTLSDR.dev, RTLSDR.tuner_bandwidth) < 0)
+            fprintf(stderr, "rtlsdr: failed to set tuner bandwidth to %u Hz\n", RTLSDR.tuner_bandwidth);
+        else
+            fprintf(stderr, "rtlsdr: tuner bandwidth set to %u Hz\n", RTLSDR.tuner_bandwidth);
+    }
 
     rtlsdr_reset_buffer(RTLSDR.dev);
 
