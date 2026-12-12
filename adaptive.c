@@ -198,14 +198,15 @@ void adaptive_init()
     adaptive_range_radix = calloc(65536, sizeof(unsigned));
     adaptive_range_state = RANGE_RESCAN_UP;
 
-    // select and enforce gain limits
+    // select and enforce gain limits; the limits are floats and the steps doubles
+    // (29.7f > 29.7), so a limit given as a listed step must still select it
     for (adaptive_gain_min = 0; adaptive_gain_min < maxgain; ++adaptive_gain_min) {
-        if (sdrGetGainDb(adaptive_gain_min) >= Modes.adaptive_min_gain_db)
+        if (sdrGetGainDb(adaptive_gain_min) >= Modes.adaptive_min_gain_db - 0.05)
             break;
     }
 
     for (adaptive_gain_max = maxgain; adaptive_gain_max > adaptive_gain_min; --adaptive_gain_max) {
-        if (sdrGetGainDb(adaptive_gain_max) <= Modes.adaptive_max_gain_db)
+        if (sdrGetGainDb(adaptive_gain_max) <= Modes.adaptive_max_gain_db + 0.05)
             break;
     }
 
