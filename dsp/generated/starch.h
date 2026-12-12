@@ -258,6 +258,21 @@ extern starch_weakest_bits_regentry starch_weakest_bits_registry[];
 starch_weakest_bits_regentry * starch_weakest_bits_select();
 void starch_weakest_bits_set_wisdom( const char * const * received_wisdom );
 
+typedef void (* starch_find_peaks_ptr) ( const uint8_t * arg0, unsigned arg1, unsigned arg2, unsigned arg3, uint32_t * arg4, unsigned * arg5 );
+extern starch_find_peaks_ptr starch_find_peaks;
+
+typedef struct {
+    int rank;
+    const char *name;
+    const char *flavor;
+    starch_find_peaks_ptr callable;
+    int (*flavor_supported)();
+} starch_find_peaks_regentry;
+
+extern starch_find_peaks_regentry starch_find_peaks_registry[];
+starch_find_peaks_regentry * starch_find_peaks_select();
+void starch_find_peaks_set_wisdom( const char * const * received_wisdom );
+
 
 /* flavors and prototypes */
 
@@ -278,6 +293,7 @@ void starch_magnitude_uc8_exact_armv7a_neon_vfpv4 ( const uc8_t * arg0, uint16_t
 void starch_mean_power_u16_float_armv7a_neon_vfpv4 ( const uint16_t * arg0, unsigned arg1, double * arg2, double * arg3 );
 void starch_mean_power_u16_u32_armv7a_neon_vfpv4 ( const uint16_t * arg0, unsigned arg1, double * arg2, double * arg3 );
 void starch_mean_power_u16_u64_armv7a_neon_vfpv4 ( const uint16_t * arg0, unsigned arg1, double * arg2, double * arg3 );
+void starch_find_peaks_generic_armv7a_neon_vfpv4 ( const uint8_t * arg0, unsigned arg1, unsigned arg2, unsigned arg3, uint32_t * arg4, unsigned * arg5 );
 void starch_magnitude_sc16q11_exact_u32_armv7a_neon_vfpv4 ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2 );
 void starch_magnitude_sc16q11_exact_float_armv7a_neon_vfpv4 ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2 );
 void starch_magnitude_sc16q11_11bit_table_armv7a_neon_vfpv4 ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2 );
@@ -288,6 +304,7 @@ void starch_magnitude_power_uc8_lookup_unroll_4_armv7a_neon_vfpv4 ( const uc8_t 
 void starch_magnitude_sc16_exact_u32_armv7a_neon_vfpv4 ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2 );
 void starch_magnitude_sc16_exact_float_armv7a_neon_vfpv4 ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2 );
 void starch_magnitude_uc8_neon_vrsqrte_armv7a_neon_vfpv4 ( const uc8_t * arg0, uint16_t * arg1, unsigned arg2 );
+void starch_find_peaks_neon_armv7a_neon_vfpv4 ( const uint8_t * arg0, unsigned arg1, unsigned arg2, unsigned arg3, uint32_t * arg4, unsigned * arg5 );
 int starch_upsample12_neon_armv7a_neon_vfpv4 ( const int16_t * arg0, int arg1, uint8_t * arg2 );
 int starch_locate_preamble_neon_armv7a_neon_vfpv4 ( const uint8_t * arg0, int arg1, unsigned arg2, uint8_t * arg3 );
 void starch_iqdata_conv_uc8_neon_armv7a_neon_vfpv4 ( const uc8_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5 );
@@ -322,6 +339,7 @@ void starch_magnitude_uc8_exact_armv8_neon_simd ( const uc8_t * arg0, uint16_t *
 void starch_mean_power_u16_float_armv8_neon_simd ( const uint16_t * arg0, unsigned arg1, double * arg2, double * arg3 );
 void starch_mean_power_u16_u32_armv8_neon_simd ( const uint16_t * arg0, unsigned arg1, double * arg2, double * arg3 );
 void starch_mean_power_u16_u64_armv8_neon_simd ( const uint16_t * arg0, unsigned arg1, double * arg2, double * arg3 );
+void starch_find_peaks_generic_armv8_neon_simd ( const uint8_t * arg0, unsigned arg1, unsigned arg2, unsigned arg3, uint32_t * arg4, unsigned * arg5 );
 void starch_magnitude_sc16q11_exact_u32_armv8_neon_simd ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2 );
 void starch_magnitude_sc16q11_exact_float_armv8_neon_simd ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2 );
 void starch_magnitude_sc16q11_11bit_table_armv8_neon_simd ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2 );
@@ -332,6 +350,7 @@ void starch_magnitude_power_uc8_lookup_unroll_4_armv8_neon_simd ( const uc8_t * 
 void starch_magnitude_sc16_exact_u32_armv8_neon_simd ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2 );
 void starch_magnitude_sc16_exact_float_armv8_neon_simd ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2 );
 void starch_magnitude_uc8_neon_vrsqrte_armv8_neon_simd ( const uc8_t * arg0, uint16_t * arg1, unsigned arg2 );
+void starch_find_peaks_neon_armv8_neon_simd ( const uint8_t * arg0, unsigned arg1, unsigned arg2, unsigned arg3, uint32_t * arg4, unsigned * arg5 );
 int starch_upsample12_neon_armv8_neon_simd ( const int16_t * arg0, int arg1, uint8_t * arg2 );
 int starch_locate_preamble_neon_armv8_neon_simd ( const uint8_t * arg0, int arg1, unsigned arg2, uint8_t * arg3 );
 void starch_iqdata_conv_uc8_neon_armv8_neon_simd ( const uc8_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5 );
@@ -365,6 +384,7 @@ void starch_magnitude_uc8_exact_generic ( const uc8_t * arg0, uint16_t * arg1, u
 void starch_mean_power_u16_float_generic ( const uint16_t * arg0, unsigned arg1, double * arg2, double * arg3 );
 void starch_mean_power_u16_u32_generic ( const uint16_t * arg0, unsigned arg1, double * arg2, double * arg3 );
 void starch_mean_power_u16_u64_generic ( const uint16_t * arg0, unsigned arg1, double * arg2, double * arg3 );
+void starch_find_peaks_generic_generic ( const uint8_t * arg0, unsigned arg1, unsigned arg2, unsigned arg3, uint32_t * arg4, unsigned * arg5 );
 void starch_magnitude_sc16q11_exact_u32_generic ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2 );
 void starch_magnitude_sc16q11_exact_float_generic ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2 );
 void starch_magnitude_sc16q11_11bit_table_generic ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2 );
@@ -395,6 +415,7 @@ void starch_magnitude_uc8_exact_x86_avx2 ( const uc8_t * arg0, uint16_t * arg1, 
 void starch_mean_power_u16_float_x86_avx2 ( const uint16_t * arg0, unsigned arg1, double * arg2, double * arg3 );
 void starch_mean_power_u16_u32_x86_avx2 ( const uint16_t * arg0, unsigned arg1, double * arg2, double * arg3 );
 void starch_mean_power_u16_u64_x86_avx2 ( const uint16_t * arg0, unsigned arg1, double * arg2, double * arg3 );
+void starch_find_peaks_generic_x86_avx2 ( const uint8_t * arg0, unsigned arg1, unsigned arg2, unsigned arg3, uint32_t * arg4, unsigned * arg5 );
 void starch_magnitude_sc16q11_exact_u32_x86_avx2 ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2 );
 void starch_magnitude_sc16q11_exact_float_x86_avx2 ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2 );
 void starch_magnitude_sc16q11_11bit_table_x86_avx2 ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2 );

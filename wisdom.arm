@@ -61,3 +61,8 @@ coherent_decode                          generic_generic
 weakest_bits                             neon_armv7a_neon_vfpv4                    # 265 / 472 ns/call
 weakest_bits                             generic_generic                           # 367 / 674 ns/call
 weakest_bits                             generic_armv7a_neon_vfpv4                 # 392 / 735 ns/call
+
+# Preamble peaks in the metric: measured with starch-benchmark -i 5 (32-bit build on a Pi 3B, Cortex-A53)
+find_peaks                               neon_armv7a_neon_vfpv4                    # 137 us/call
+find_peaks                               generic_armv7a_neon_vfpv4                 # 374 us/call
+find_peaks                               generic_generic                           # 376 us/call

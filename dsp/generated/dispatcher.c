@@ -252,6 +252,83 @@ starch_decode_bits_regentry starch_decode_bits_registry[] = {
     { 0, NULL, NULL, NULL, NULL }
 };
 
+/* dispatcher / registry for find_peaks */
+
+starch_find_peaks_regentry * starch_find_peaks_select() {
+    for (starch_find_peaks_regentry *entry = starch_find_peaks_registry;
+         entry->name;
+         ++entry)
+    {
+        if (entry->flavor_supported && !(entry->flavor_supported()))
+            continue;
+        return entry;
+    }
+    return NULL;
+}
+
+static void starch_find_peaks_dispatch ( const uint8_t * arg0, unsigned arg1, unsigned arg2, unsigned arg3, uint32_t * arg4, unsigned * arg5 ) {
+    starch_find_peaks_regentry *entry = starch_find_peaks_select();
+    if (!entry)
+        abort();
+
+    starch_find_peaks = entry->callable;
+    starch_find_peaks ( arg0, arg1, arg2, arg3, arg4, arg5 );
+}
+
+starch_find_peaks_ptr starch_find_peaks = starch_find_peaks_dispatch;
+
+void starch_find_peaks_set_wisdom (const char * const * received_wisdom)
+{
+    /* re-rank the registry based on received wisdom */
+    starch_find_peaks_regentry *entry;
+    for (entry = starch_find_peaks_registry; entry->name; ++entry) {
+        const char * const *search;
+        for (search = received_wisdom; *search; ++search) {
+            if (!strcmp(*search, entry->name)) {
+                break;
+            }
+        }
+        if (*search) {
+            /* matches an entry in the wisdom list, order by position in the list */
+            entry->rank = search - received_wisdom;
+        } else {
+            /* no match, rank after all possible matches, retaining existing order */
+            entry->rank = (search - received_wisdom) + (entry - starch_find_peaks_registry);
+        }
+    }
+
+    /* re-sort based on the new ranking */
+    qsort(starch_find_peaks_registry, entry - starch_find_peaks_registry, sizeof(starch_find_peaks_regentry), starch_regentry_rank_compare);
+
+    /* reset the implementation pointer so the next call will re-select */
+    starch_find_peaks = starch_find_peaks_dispatch;
+}
+
+starch_find_peaks_regentry starch_find_peaks_registry[] = {
+  
+#ifdef STARCH_MIX_AARCH64
+    { 0, "neon_armv8_neon_simd", "armv8_neon_simd", starch_find_peaks_neon_armv8_neon_simd, cpu_supports_armv8_simd },
+    { 1, "generic_generic", "generic", starch_find_peaks_generic_generic, NULL },
+    { 2, "generic_armv8_neon_simd", "armv8_neon_simd", starch_find_peaks_generic_armv8_neon_simd, cpu_supports_armv8_simd },
+#endif /* STARCH_MIX_AARCH64 */
+  
+#ifdef STARCH_MIX_ARM
+    { 0, "neon_armv7a_neon_vfpv4", "armv7a_neon_vfpv4", starch_find_peaks_neon_armv7a_neon_vfpv4, cpu_supports_armv7_neon_vfpv4 },
+    { 1, "generic_armv7a_neon_vfpv4", "armv7a_neon_vfpv4", starch_find_peaks_generic_armv7a_neon_vfpv4, cpu_supports_armv7_neon_vfpv4 },
+    { 2, "generic_generic", "generic", starch_find_peaks_generic_generic, NULL },
+#endif /* STARCH_MIX_ARM */
+  
+#ifdef STARCH_MIX_GENERIC
+    { 0, "generic_generic", "generic", starch_find_peaks_generic_generic, NULL },
+#endif /* STARCH_MIX_GENERIC */
+  
+#ifdef STARCH_MIX_X86
+    { 0, "generic_x86_avx2", "x86_avx2", starch_find_peaks_generic_x86_avx2, cpu_supports_avx2 },
+    { 1, "generic_generic", "generic", starch_find_peaks_generic_generic, NULL },
+#endif /* STARCH_MIX_X86 */
+    { 0, NULL, NULL, NULL, NULL }
+};
+
 /* dispatcher / registry for iqdata_conv_sc16 */
 
 starch_iqdata_conv_sc16_regentry * starch_iqdata_conv_sc16_select() {
@@ -1194,6 +1271,10 @@ int starch_read_wisdom (const char * path)
     for (starch_decode_bits_regentry *entry = starch_decode_bits_registry; entry->name; ++entry) {
         entry->rank = 0;
     }
+    int rank_find_peaks = 0;
+    for (starch_find_peaks_regentry *entry = starch_find_peaks_registry; entry->name; ++entry) {
+        entry->rank = 0;
+    }
     int rank_iqdata_conv_sc16 = 0;
     for (starch_iqdata_conv_sc16_regentry *entry = starch_iqdata_conv_sc16_registry; entry->name; ++entry) {
         entry->rank = 0;
@@ -1293,6 +1374,15 @@ int starch_read_wisdom (const char * path)
             for (starch_decode_bits_regentry *entry = starch_decode_bits_registry; entry->name; ++entry) {
                 if (!strcmp(impl, entry->name)) {
                     entry->rank = ++rank_decode_bits;
+                    break;
+                }
+            }
+            continue;
+        }
+        if (!strcmp(name, "find_peaks")) {
+            for (starch_find_peaks_regentry *entry = starch_find_peaks_registry; entry->name; ++entry) {
+                if (!strcmp(impl, entry->name)) {
+                    entry->rank = ++rank_find_peaks;
                     break;
                 }
             }
@@ -1439,6 +1529,17 @@ int starch_read_wisdom (const char * path)
 
         /* reset the implementation pointer so the next call will re-select */
         starch_decode_bits = starch_decode_bits_dispatch;
+    }
+    {
+        starch_find_peaks_regentry *entry;
+        for (entry = starch_find_peaks_registry; entry->name; ++entry) {
+            if (!entry->rank)
+                entry->rank = ++rank_find_peaks;
+        }
+        qsort(starch_find_peaks_registry, entry - starch_find_peaks_registry, sizeof(starch_find_peaks_regentry), starch_regentry_rank_compare);
+
+        /* reset the implementation pointer so the next call will re-select */
+        starch_find_peaks = starch_find_peaks_dispatch;
     }
     {
         starch_iqdata_conv_sc16_regentry *entry;

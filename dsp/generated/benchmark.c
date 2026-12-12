@@ -411,6 +411,119 @@ static void starch_benchmark_run_decode_bits( const uint8_t * arg0, unsigned arg
 }
 
 /* prototypes for benchmark helpers provided by user code */
+void starch_find_peaks_benchmark (void);
+bool starch_find_peaks_benchmark_verify ( const uint8_t * arg0, unsigned arg1, unsigned arg2, unsigned arg3, uint32_t * arg4, unsigned * arg5 );
+
+/* prototype the benchmarking function so that we can build with -Wmissing-declarations */
+void starch_find_peaks_benchmark(void);
+
+static void starch_benchmark_one_find_peaks( starch_find_peaks_regentry * _entry, const uint8_t * arg0, unsigned arg1, unsigned arg2, unsigned arg3, uint32_t * arg4, unsigned * arg5 )
+{
+    fprintf(stderr, "  %-40s  ", _entry->name);
+
+    /* test for support */
+    if (_entry->flavor_supported && !(_entry->flavor_supported())) {
+        fprintf(stderr, "unsupported\n");
+        return;
+    }
+
+    if (starch_benchmark_flavor_whitelist && !starch_benchmark_flavor_in_list(_entry->flavor, starch_benchmark_flavor_whitelist)) {
+        fprintf(stderr, "skipped (not whitelisted)\n");
+        return;
+    }
+
+    if (starch_benchmark_flavor_blacklist && starch_benchmark_flavor_in_list(_entry->flavor, starch_benchmark_flavor_blacklist)) {
+        fprintf(stderr, "skipped (blacklisted)\n");
+        return;
+    }
+
+    if (starch_benchmark_list_only) {
+        fprintf(stderr, "supported\n");
+        return;
+    }
+
+    /* initial warmup */
+    for (unsigned _loop = 0; _loop < starch_benchmark_warmup_loops; ++_loop)
+        _entry->callable ( arg0, arg1, arg2, arg3, arg4, arg5 );
+
+    /* verify correctness of the output */
+    if (! starch_find_peaks_benchmark_verify ( arg0, arg1, arg2, arg3, arg4, arg5 )) {
+        fprintf(stderr, "skipped (verification failed)\n");
+        starch_benchmark_validation_failed = true;
+        return;
+    }
+    if (starch_benchmark_validate_only) {
+        fprintf(stderr, "validation ok\n");
+        return;
+    }
+
+    /* pre-benchmark, find a loop count that takes at least 100ms */
+    starch_benchmark_time _start, _end;
+    uint64_t _elapsed = 0;
+    uint64_t _loops = 127;
+    while (_elapsed < 100000000) {
+        _loops *= 2;
+        starch_benchmark_get_time(&_start);
+        for (uint64_t _loop = 0; _loop < _loops; ++_loop)
+            _entry->callable ( arg0, arg1, arg2, arg3, arg4, arg5 );
+        starch_benchmark_get_time(&_end);
+        _elapsed = starch_benchmark_elapsed(&_start, &_end);
+    }
+
+    /* real benchmark, run for approx 1 second */
+    _loops = _loops * 1000000000 / _elapsed;
+
+    _elapsed = 0;
+    uint64_t _elapsed_min = UINT64_MAX;
+    uint64_t _elapsed_max = 0;
+    for (unsigned _iter = 0; _iter < starch_benchmark_iterations; ++_iter) {
+        starch_benchmark_get_time(&_start);
+        for (uint64_t _loop = 0; _loop < _loops; ++_loop)
+            _entry->callable ( arg0, arg1, arg2, arg3, arg4, arg5 );
+        starch_benchmark_get_time(&_end);
+        uint64_t _elapsed_one = starch_benchmark_elapsed(&_start, &_end);
+        if (_elapsed_one < _elapsed_min)
+            _elapsed_min = _elapsed_one;
+        if (_elapsed_one > _elapsed_max)
+            _elapsed_max = _elapsed_one;
+        _elapsed += _elapsed_one;
+    }
+
+    uint64_t _per_loop;
+    if (starch_benchmark_iterations > 2)
+        _per_loop = (_elapsed - _elapsed_min - _elapsed_max) / _loops / (starch_benchmark_iterations - 2);
+    else
+        _per_loop = _elapsed / _loops / starch_benchmark_iterations;
+
+    fprintf(stderr, "%" PRIu64 " ns/call\n", _per_loop);
+
+    if (starch_benchmark_result_count >= starch_benchmark_result_size) {
+        if (!starch_benchmark_result_size)
+            starch_benchmark_result_size = 64;
+        else
+            starch_benchmark_result_size *= 2;
+        starch_benchmark_results = realloc(starch_benchmark_results, starch_benchmark_result_size * sizeof(*starch_benchmark_results));
+        if (!starch_benchmark_results) {
+            fprintf(stderr, "realloc: %s\n", strerror(errno));
+            exit(1);
+        }
+    }
+
+    starch_benchmark_results[starch_benchmark_result_count].name = "find_peaks";
+    starch_benchmark_results[starch_benchmark_result_count].impl = _entry->name;
+    starch_benchmark_results[starch_benchmark_result_count].ns = _per_loop;
+    starch_benchmark_results[starch_benchmark_result_count].flavor = _entry->flavor;
+    ++starch_benchmark_result_count;
+}
+
+static void starch_benchmark_run_find_peaks( const uint8_t * arg0, unsigned arg1, unsigned arg2, unsigned arg3, uint32_t * arg4, unsigned * arg5 )
+{
+    for (starch_find_peaks_regentry *_entry = starch_find_peaks_registry; _entry->name; ++_entry) {
+        starch_benchmark_one_find_peaks( _entry, arg0, arg1, arg2, arg3, arg4, arg5 );
+    }
+}
+
+/* prototypes for benchmark helpers provided by user code */
 void starch_iqdata_conv_sc16_benchmark (void);
 bool starch_iqdata_conv_sc16_benchmark_verify ( const sc16_t * arg0, uint16_t * arg1, unsigned arg2, const int32_t * arg3, int32_t * arg4, double * arg5 );
 
@@ -1661,6 +1774,7 @@ static void starch_benchmark_run_weakest_bits( const uint32_t * arg0, unsigned a
 
 #include "../impl/count_above_u16.benchmark.c"
 #include "../impl/demod2400x.benchmark.c"
+#include "../impl/find_peaks.benchmark.c"
 #include "../impl/magnitude_power_uc8.benchmark.c"
 #include "../impl/magnitude_sc16.benchmark.c"
 #include "../impl/magnitude_sc16q11.benchmark.c"
@@ -1687,6 +1801,11 @@ static void starch_benchmark_all_decode_bits(void)
 {
     fprintf(stderr, "==== decode_bits ===\n");
     starch_decode_bits_benchmark ();
+}
+static void starch_benchmark_all_find_peaks(void)
+{
+    fprintf(stderr, "==== find_peaks ===\n");
+    starch_find_peaks_benchmark ();
 }
 static void starch_benchmark_all_iqdata_conv_sc16(void)
 {
@@ -1815,6 +1934,7 @@ static void starch_benchmark_usage(const char *argv0)
               "coherent_decode "
               "count_above_u16 "
               "decode_bits "
+              "find_peaks "
               "iqdata_conv_sc16 "
               "iqdata_conv_sc16q11 "
               "iqdata_conv_uc8 "
@@ -1926,6 +2046,11 @@ int main(int argc, char **argv)
             starch_benchmark_all_decode_bits();
             continue;
         }
+        if (!strcmp(argv[i], "find_peaks")) {
+            specific = 1;
+            starch_benchmark_all_find_peaks();
+            continue;
+        }
         if (!strcmp(argv[i], "iqdata_conv_sc16")) {
             specific = 1;
             starch_benchmark_all_iqdata_conv_sc16();
@@ -1990,6 +2115,7 @@ int main(int argc, char **argv)
         starch_benchmark_all_coherent_decode();
         starch_benchmark_all_count_above_u16();
         starch_benchmark_all_decode_bits();
+        starch_benchmark_all_find_peaks();
         starch_benchmark_all_iqdata_conv_sc16();
         starch_benchmark_all_iqdata_conv_sc16q11();
         starch_benchmark_all_iqdata_conv_uc8();

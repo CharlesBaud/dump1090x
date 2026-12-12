@@ -19,6 +19,11 @@ LAT = {
     'vmov': 2,
     'vext': 2, 'vzip': 2, 'vuzp': 2, 'vtrn': 4,  # vext, vzip, vuzp: assumed like vadd; lat_vtrn8_d 4
     'vabs': 3, 'vmax': 2,               # lat_vabs_q 3.0, lat_vmax_d 2.0 (2026-12-12)
+    'vqsub': 3,                         # lat_vqsub_q 3.0; issue 1 for Q (thr_vqsub_q 1.05)
+    'vorr': 1,                          # lat_vorr_q, lat_vorr_d 1.05
+    'vpmax': 2,                         # lat_vpmax_d 2.0; issue 1, no pairs (thr_vpmax_d 0.97)
+    'vmov_core': 1,                     # vmov r, s: NEON -> core and back 2.1 cycles (rt_vmov_s2r);
+                                        # vmov r, s + cmp + bne 3.2 (a one-off test)
     'vtbl': 3, 'vtbx': 3,               # lat_vtbl4
     'vld1': 2, 'vld2': 2, 'vldm': 2,    # ldu_* load-to-use
     'vst1': 1,
@@ -235,3 +240,8 @@ class Block:
 #             vabs and vmax added.
 # 2026-12-12  vabs latency 3 (lat_vabs_q), vmax 2 (lat_vmax_d); D-register vmax pairs
 #             (thr_vmax_d 0.53); Q-register vabs and vmax 1 cycle (thr_vabs_q, thr_vmax_q).
+# 2026-12-12  vqsub (lat 3, issue 1 for Q), vorr (lat 1, Q and D), vpmax (lat 2, issue 1, no
+#             pairs), NEON -> core vmov (round trip 2.1, + cmp + bne 3.2): cheap, unlike the
+#             old guess (tests lat_vqsub_q ... rt_vmov_s2r in a53_timing.py). The find_peaks
+#             fast path (2 Q loads, 2 vqsub, vorr q, vorr d, vpmax, vmov, cmp, bne) measured
+#             15.7 cycles per 32 bytes; the model's chain gives ~15: latency-bound.

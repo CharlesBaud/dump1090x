@@ -57,3 +57,8 @@ coherent_decode                          generic_generic
 weakest_bits                             neon_armv8_neon_simd                      # 213 / 398 ns/call
 weakest_bits                             generic_armv8_neon_simd                   # 343 / 645 ns/call
 weakest_bits                             generic_generic                           # 366 / 657 ns/call
+
+# Preamble peaks in the metric: measured with starch-benchmark -i 5 (Cortex-A76)
+find_peaks                               neon_armv8_neon_simd                      # 13.9 us/call
+find_peaks                               generic_generic                           # 38.8 us/call
+find_peaks                               generic_armv8_neon_simd                   # 39.4 us/call

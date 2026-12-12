@@ -12,6 +12,8 @@
 #include "../impl/count_above_u16.neon.c"
 #include "../impl/demod2400x.generic.c"
 #include "../impl/demod2400x.neon.c"
+#include "../impl/find_peaks.generic.c"
+#include "../impl/find_peaks.neon.c"
 #include "../impl/magnitude_power_uc8.generic.c"
 #include "../impl/magnitude_power_uc8.neon.c"
 #include "../impl/magnitude_sc16.generic.c"

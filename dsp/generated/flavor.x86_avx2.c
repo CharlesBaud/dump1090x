@@ -11,6 +11,7 @@
 #include "../impl/count_above_u16.generic.c"
 #include "../impl/demod2400x.avx2.c"
 #include "../impl/demod2400x.generic.c"
+#include "../impl/find_peaks.generic.c"
 #include "../impl/magnitude_power_uc8.generic.c"
 #include "../impl/magnitude_sc16.generic.c"
 #include "../impl/magnitude_sc16q11.generic.c"

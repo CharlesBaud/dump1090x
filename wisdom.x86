@@ -60,3 +60,7 @@ coherent_decode                          generic_generic                        
 # Soft-decision repair, the weakest bits: no AVX2 version; provisional order
 weakest_bits                             generic_x86_avx2
 weakest_bits                             generic_generic
+
+# Preamble peaks in the metric: no AVX2 version; provisional order
+find_peaks                               generic_x86_avx2
+find_peaks                               generic_generic

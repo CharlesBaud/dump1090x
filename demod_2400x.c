@@ -151,6 +151,9 @@ struct staticdata_t {
     int msize;
     uint8_t *metric;
 
+    int psize;
+    uint32_t *peaks;        // preamble peak positions in the metric (find_peaks())
+
     unsigned prev_mlen;     // new samples in the previous buffer (0 = no previous buffer)
     int next_start;         // first peak position to search in this buffer (skips the rest of a
                             // frame decoded at the end of the previous buffer)
@@ -267,6 +270,7 @@ static int allocateBuffers(struct staticdata_t *stdata, int totalLength) {
 
    if (allocBuffer(6*stride*sizeof(uint8_t), &stdata->usize, (void **)&stdata->udata) < 0) return -1;
    if (allocBuffer(mt*sizeof(uint8_t), &stdata->msize, (void **)&stdata->metric) < 0) return -1;
+   if (allocBuffer((mt/2 + 1)*sizeof(uint32_t), &stdata->psize, (void **)&stdata->peaks) < 0) return -1;   // peaks are >= 2 apart
 
    return 0;
 }
@@ -332,29 +336,6 @@ unsigned decodeShortAdbsData(int pos, const uint8_t * restrict udata, int nt, ui
     unsigned quality;
     starch_decode_bits(frameChips(udata, nt, pos), SHORT_FRAME / 8, msg, &quality);
     return quality;
-}
-
-
-// Is metric position 'p' a preamble peak?
-static inline __attribute__((always_inline)) int isPeak(const uint8_t *metric, int p)
-{
-    unsigned m0 = metric[p - 1], m1 = metric[p], m2 = metric[p + 1];
-
-    return m1 >= PEAMBLE_THRES && m1 >= m0 && m1 > m2;
-}
-
-
-// Does any of the 8 metric bytes at 'm' reach PEAMBLE_THRES? (exact: bytes below
-// 128 get 128 - THRES added without carrying into the next byte; bytes from 128 up
-// have their top bit set already)
-_Static_assert(PEAMBLE_THRES >= 1 && PEAMBLE_THRES <= 128, "anyAboveThres8() needs 1 <= PEAMBLE_THRES <= 128");
-static inline __attribute__((always_inline)) int anyAboveThres8(const uint8_t *m)
-{
-    const uint64_t ones = 0x0101010101010101ULL;
-    uint64_t x;
-    memcpy(&x, m, sizeof(x));
-    uint64_t y = (x & (0x7f * ones)) + (128 - PEAMBLE_THRES) * ones;
-    return ((x | y) & (0x80 * ones)) != 0;
 }
 
 
@@ -804,28 +785,28 @@ static double searchFrames(const struct mag_buf *mag, struct staticdata_t *st, i
     int limit = 5 * (int) (mag->validLength - mag->overlap);
     int last = MIN(limit, mlen - 2);
     double energy_sum = 0;
-    int p;
+    int p = MAX(1, st->next_start);     // next position to search
 
-    for (p = MAX(1, st->next_start); p <= last; p++) {
+    // The peaks: metric >= PEAMBLE_THRES, >= the one before, > the one after
+    _Static_assert(PEAMBLE_THRES >= 1 && PEAMBLE_THRES <= 128, "find_peaks() needs 1 <= threshold <= 128");
+    unsigned npeaks = 0;
+    if (p <= last)
+        starch_find_peaks(st->metric, (unsigned) p, (unsigned) last, PEAMBLE_THRES, st->peaks, &npeaks);
 
-        // Most of the metric is noise below the threshold: skip it 8 at a time
-        while (p + 7 <= last && !anyAboveThres8(st->metric + p))
-            p += 8;
-        if (p > last)
-            break;
-
-        if (!isPeak(st->metric, p))
+    for (unsigned i = 0; i < npeaks; i++) {
+        const int peak = (int) st->peaks[i];
+        if (peak < p)                   // inside a frame already decoded
             continue;
         Modes.stats_current.demod_preambles++;
 
         // Frame gate: the preamble and the first 56 bits at the peak together
         struct candidate c;
-        c.pos = p;
-        c.quality = decodeShortAdbsData(p, st->udata, nt, c.msg);
-        if (st->metric[p] + 2 * c.quality < FRAME_THRES)
+        c.pos = peak;
+        c.quality = decodeShortAdbsData(peak, st->udata, nt, c.msg);
+        if (st->metric[peak] + 2 * c.quality < FRAME_THRES)
             continue;
 
-        bestPhase(p, st->udata, nt, &c);
+        bestPhase(peak, st->udata, nt, &c);
         if (c.quality < DATA_THRES)
             continue;
 
@@ -836,9 +817,10 @@ static double searchFrames(const struct mag_buf *mag, struct staticdata_t *st, i
         if (bits) {
             energy_sum += energy;
             // Skip to 8 bits before the end of the frame, as demod_2400.c does
-            p = c.pos + bits * 12 - 1;
+            p = c.pos + bits * 12;
         }
     }
+    p = MAX(p, last + 1);
 
     // A skip that runs past 'limit' carries on into the next buffer,
     // whose position 0 is this buffer's 'limit'

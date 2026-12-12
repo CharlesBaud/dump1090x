@@ -154,6 +154,14 @@ def raw_tests(a64):
         T.append(('thr_vmax_d', ['vmax.u32 d%d, d16, d17' % i for i in range(8)]))
         T.append(('thr_vmax_q', ['vmax.u32 q%d, q8, q9' % i for i in range(4)]))
         T.append(('lat_vmax_d', ['vmax.u32 d16, d16, d17']))
+        # used by find_peaks (2026-12-12): saturating subtract, orr, pairwise max, NEON -> core
+        T.append(('lat_vqsub_q', ['vqsub.u8 q8, q8, q9']))
+        T.append(('thr_vqsub_q', ['vqsub.u8 q%d, q8, q9' % i for i in range(10, 14)]))
+        T.append(('lat_vorr_q', ['vorr q8, q8, q9']))
+        T.append(('lat_vorr_d', ['vorr d16, d16, d17']))
+        T.append(('lat_vpmax_d', ['vpmax.u32 d16, d16, d17']))
+        T.append(('thr_vpmax_d', ['vpmax.u32 d%d, d16, d17' % i for i in range(18, 26)]))
+        T.append(('rt_vmov_s2r', ['vmov r4, s0', 'vmov s0, r4']))     # NEON -> core -> NEON
         T.append(('thr_vcvt_vmull', ['vcvt.f32.u32 q%d, q%d' % (9 + i // 2, 9 + i // 2) if i % 2 == 0 else
                                      'vmull.s16 q%d, d16, d0[1]' % (4 + i // 2) for i in range(8)]))
     T.append(('thr_vld1_unaligned_crossline', [ldu]))
