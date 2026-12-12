@@ -586,15 +586,60 @@ void STARCH_IMPL(iqdata_conv_sc16q11, neon) (const sc16_t * restrict in, uint16_
 }
 
 
-// Decode bits from chip pairs (see demod2400x_dsp.h): one byte = 8 pairs per vld2
+// 8 bytes from 4 groups of 16 chip pairs (2 bytes each): each bit's mask weighted by its
+// place, then 3 levels of pairwise adds put byte k in lane k, with no moves out of the NEON
+// registers (which stall an in-order core). The capped contrasts of the 4 groups add up as
+// bytes (at most 4 * DECODE_BITS_CAP = 128) before widening into *qual.
+static inline __attribute__((always_inline))
+uint8x8_t decode_bits8_neon(const uint8x16x2_t g[4], uint32x4_t *qual)
+{
+    static const uint8_t weights[16] = { 128, 64, 32, 16, 8, 4, 2, 1, 128, 64, 32, 16, 8, 4, 2, 1 };
+    const uint8x16_t w = vld1q_u8(weights), cap = vdupq_n_u8(DECODE_BITS_CAP);
+    uint8x8_t d[4];
+    uint8x16_t s = vdupq_n_u8(0);
+
+    for (int k = 0; k < 4; k++) {
+        const uint8x16_t b = vandq_u8(vcgtq_u8(g[k].val[0], g[k].val[1]), w);
+        d[k] = vpadd_u8(vget_low_u8(b), vget_high_u8(b));
+        s = vaddq_u8(s, vminq_u8(vabdq_u8(g[k].val[0], g[k].val[1]), cap));
+    }
+    *qual = vpadalq_u16(*qual, vpaddlq_u8(s));
+    return vpadd_u8(vpadd_u8(d[0], d[1]), vpadd_u8(d[2], d[3]));
+}
+_Static_assert(4 * DECODE_BITS_CAP <= 255, "decode_bits8_neon: byte sums of the capped contrasts");
+
+// Decode bits from chip pairs (see demod2400x_dsp.h): 8 bytes at a time; a 56-bit half
+// frame (7 bytes, the decoder's usual call) loads exactly its 112 chips and stores 7 bytes;
+// any other remainder one byte = 8 pairs per vld2
 void STARCH_IMPL(decode_bits, neon) (const uint8_t * restrict p, unsigned nbytes, uint8_t * restrict msg,
                                      unsigned * restrict quality)
 {
     static const uint8_t weights[8] = { 128, 64, 32, 16, 8, 4, 2, 1 };
     const uint8x8_t w = vld1_u8(weights);
+    uint32x4_t qual8 = vdupq_n_u32(0);
     uint32x2_t qual = vdup_n_u32(0);
+    unsigned i = 0;
 
-    for (unsigned i = 0; i < nbytes; i++) {
+    for (; i + 8 <= nbytes; i += 8) {
+        const uint8_t *q = p + 16 * i;
+        const uint8x16x2_t g[4] = { vld2q_u8(q), vld2q_u8(q + 32), vld2q_u8(q + 64), vld2q_u8(q + 96) };
+        vst1_u8(msg + i, decode_bits8_neon(g, &qual8));
+    }
+    if (nbytes - i == 7) {
+        const uint8_t *q = p + 16 * i;
+        const uint8x8x2_t t = vld2_u8(q + 96);
+        const uint8x8_t z = vdup_n_u8(0);           // byte 7: no bits, no contrast
+        const uint8x16x2_t g[4] = { vld2q_u8(q), vld2q_u8(q + 32), vld2q_u8(q + 64),
+                                    { { vcombine_u8(t.val[0], z), vcombine_u8(t.val[1], z) } } };
+        const uint8x8_t m = decode_bits8_neon(g, &qual8);
+        uint8_t *o = msg + i;                       // straight from the NEON register
+        vst1_lane_u8(o, m, 0); vst1_lane_u8(o + 1, m, 1); vst1_lane_u8(o + 2, m, 2); vst1_lane_u8(o + 3, m, 3);
+        vst1_lane_u8(o + 4, m, 4); vst1_lane_u8(o + 5, m, 5); vst1_lane_u8(o + 6, m, 6);
+        i += 7;
+    }
+    qual = vadd_u32(vget_low_u32(qual8), vget_high_u32(qual8));
+
+    for (; i < nbytes; i++) {
         const uint8x8x2_t ab = vld2_u8(p + 16 * i);       // val[0] = first chips, val[1] = second
         const uint8x8_t bits = vand_u8(vcgt_u8(ab.val[0], ab.val[1]), w);
 #ifdef __aarch64__
@@ -612,7 +657,8 @@ void STARCH_IMPL(decode_bits, neon) (const uint8_t * restrict p, unsigned nbytes
 #else
     const uint32_t q = vget_lane_u32(vpadd_u32(qual, qual), 0);
 #endif
-    *quality = DECODE_BITS_QUALITY(q, nbytes);
+    // the usual 7 bytes as a constant: a multiply instead of a divide (a library call on ARMv7)
+    *quality = nbytes == 7 ? DECODE_BITS_QUALITY(q, 7u) : DECODE_BITS_QUALITY(q, nbytes);
 }
 
 
