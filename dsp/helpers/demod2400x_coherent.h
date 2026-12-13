@@ -21,11 +21,11 @@
 //    normalised below 2^COH_WIDE_BITS (int16).
 // 3. Wide search, two stages, over +-250 kHz (transponders are allowed +-1 MHz, and
 //    many are 100-240 kHz off):
-//    a. For each 14-block piece (bits 0..27, 28..55), for each of 16 wide bins (31.25 kHz
-//       apart, none at 0 Hz), sum in int16 of rot(block m, coh_wide[m][bin]) for m < 14
-//       (piece-relative rows); power (int32); the first largest bin is the piece's peak.
-//    b. For each peak k (one if both pieces agree): the 28 blocks rotated by
-//       coh_wide[m][k] are summed in fours into 7 byte blocks, >> 2 (coh_wide_regroup);
+//    a. For each 14-block piece (bits 0..27, 28..55), the powers (int32) of 16 wide bins
+//       (31.25 kHz apart, none at 0 Hz) by a 16-point FFT in int16 (coh_wide_peak); the
+//       first largest bin is the piece's peak.
+//    b. For each peak k (one if both pieces agree): the 28 blocks rotated by wide bin k
+//       (coh_widet) are summed in fours into 7 byte blocks, >> 2 (coh_wide_regroup);
 //       then the 16 central fine bins (8..23, +-30 kHz) of the 32 below, as before:
 //       sum over blocks of rot(block, coh_bin[block][bin]) in int16, power (int32),
 //       first largest wins, parabola to 1/8 of a bin (coh_fine_index, the other bins 0).
@@ -155,6 +155,45 @@ static inline int coh_argmax(const int32_t *p, int n)
         if (p[j] > p[best])
             best = j;
     return best;
+}
+
+// Stage 3a: the peak of one 14-block piece over the 16 wide bins, by FFT (tables in
+// demod2400x_coh_tables.h, coh_wfft_*): the blocks rotated by a half bin, then radix-2
+// decimation in frequency. Every product is coh_mulq15 (the twiddles 1 and -j too) and
+// every sum wraps in int16, so that the SIMD versions can do exactly the same arithmetic.
+// Sums stay below 2^14 (14 blocks below 2^10). The first largest power wins.
+typedef struct { int16_t re, im; } coh_fc16;
+static inline coh_fc16 coh_fft_mul(coh_fc16 x, int16_t pr, int16_t pi)
+{
+    const coh_fc16 r = { (int16_t) (coh_mulq15(x.re, pr) - coh_mulq15(x.im, pi)),
+                         (int16_t) (coh_mulq15(x.re, pi) + coh_mulq15(x.im, pr)) };
+    return r;
+}
+
+// One butterfly: x[a] + x[b] and (x[a] - x[b]) W^n
+static inline void coh_fft_bfly(coh_fc16 *x, int a, int b, int n)
+{
+    const coh_fc16 u = x[a], v = x[b];
+    x[a] = (coh_fc16) { (int16_t) (u.re + v.re), (int16_t) (u.im + v.im) };
+    x[b] = coh_fft_mul((coh_fc16) { (int16_t) (u.re - v.re), (int16_t) (u.im - v.im) }, coh_wfft_w_re[n], coh_wfft_w_im[n]);
+}
+
+// xr/xi: the piece's 14 blocks (16 readable, the last two ignored)
+static inline int coh_wide_peak(const int16_t *xr, const int16_t *xi)
+{
+    coh_fc16 x[16];
+    for (int n = 0; n < 16; n++)
+        x[n] = coh_fft_mul((coh_fc16) { xr[n], xi[n] }, coh_wfft_pre_re[n], coh_wfft_pre_im[n]);
+    for (int span = 8; span >= 1; span >>= 1)
+        for (int g = 0; g < 16; g += 2 * span)
+            for (int j = 0; j < span; j++)
+                coh_fft_bfly(x, g + j, g + j + span, j * (8 / span));
+    int32_t p[COH_WBINS];
+    for (int k = 0; k < COH_WBINS; k++) {
+        const coh_fc16 v = x[coh_wfft_pos[k]];
+        p[k] = v.re * v.re + v.im * v.im;
+    }
+    return coh_argmax(p, COH_WBINS);
 }
 
 // Stage 3b: the 28 2-bit blocks rotated by wide bin k, summed in fours, >> 2 (7 blocks

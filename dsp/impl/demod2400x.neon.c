@@ -887,6 +887,87 @@ void coh_wide_regroup_neon(const int16_t *wr, const int16_t *wi, int k, int16_t 
         acci = vaddq_s16(acci, vaddq_s16(vqrdmulhq_lane_s16(_ti, wr, l), vqrdmulhq_lane_s16(_tr, wi, l))); \
     } while (0)
 
+// coh_wide_peak (demod2400x_coherent.h) in NEON, the same arithmetic: stages 1 and 2 on
+// 8 and 4 lanes, then a 4x4 transpose so that stages 3 and 4 are between registers
+// (register e, lane g = in-place position 4 g + e). The peak is found in that order:
+// the largest power, then the lowest bin (coh_wfft_bin) holding it, as coh_argmax
+static inline __attribute__((always_inline))
+void coh_rot4_neon(int16x4_t xr, int16x4_t xi, int16x4_t pr, int16x4_t pi, int16x4_t *rr, int16x4_t *ri)
+{
+    *rr = vsub_s16(vqrdmulh_s16(xr, pr), vqrdmulh_s16(xi, pi));
+    *ri = vadd_s16(vqrdmulh_s16(xr, pi), vqrdmulh_s16(xi, pr));
+}
+
+static inline __attribute__((always_inline))
+void coh_tr4_neon(int16x4_t g0, int16x4_t g1, int16x4_t g2, int16x4_t g3, int16x4_t *c)
+{
+    const int16x4x2_t t01 = vtrn_s16(g0, g1), t23 = vtrn_s16(g2, g3);
+    const int32x2x2_t u0 = vtrn_s32(vreinterpret_s32_s16(t01.val[0]), vreinterpret_s32_s16(t23.val[0]));
+    const int32x2x2_t u1 = vtrn_s32(vreinterpret_s32_s16(t01.val[1]), vreinterpret_s32_s16(t23.val[1]));
+    c[0] = vreinterpret_s16_s32(u0.val[0]);
+    c[2] = vreinterpret_s16_s32(u0.val[1]);
+    c[1] = vreinterpret_s16_s32(u1.val[0]);
+    c[3] = vreinterpret_s16_s32(u1.val[1]);
+}
+
+static int coh_wide_peak_neon(const int16_t *xr, const int16_t *xi)
+{
+    int16x8_t ar, ai, br, bi;
+    coh_rot_neon(vld1q_s16(xr), vld1q_s16(xi), vld1q_s16(coh_wfft_pre_re), vld1q_s16(coh_wfft_pre_im), &ar, &ai);
+    coh_rot_neon(vld1q_s16(xr + 8), vld1q_s16(xi + 8), vld1q_s16(coh_wfft_pre_re + 8), vld1q_s16(coh_wfft_pre_im + 8), &br, &bi);
+    // stage 1
+    const int16x8_t sr = vaddq_s16(ar, br), si = vaddq_s16(ai, bi);
+    int16x8_t dr, di;
+    coh_rot_neon(vsubq_s16(ar, br), vsubq_s16(ai, bi), vld1q_s16(coh_wfft_w_re), vld1q_s16(coh_wfft_w_im), &dr, &di);
+    // stage 2: groups 0, 1 from s, 2, 3 from d
+    const int16x4_t w4vr = vld1_s16(coh_wfft_w2_re), w4vi = vld1_s16(coh_wfft_w2_im);
+    int16x4_t gr[4], gi[4];
+    gr[0] = vadd_s16(vget_low_s16(sr), vget_high_s16(sr)); gi[0] = vadd_s16(vget_low_s16(si), vget_high_s16(si));
+    coh_rot4_neon(vsub_s16(vget_low_s16(sr), vget_high_s16(sr)), vsub_s16(vget_low_s16(si), vget_high_s16(si)), w4vr, w4vi, &gr[1], &gi[1]);
+    gr[2] = vadd_s16(vget_low_s16(dr), vget_high_s16(dr)); gi[2] = vadd_s16(vget_low_s16(di), vget_high_s16(di));
+    coh_rot4_neon(vsub_s16(vget_low_s16(dr), vget_high_s16(dr)), vsub_s16(vget_low_s16(di), vget_high_s16(di)), w4vr, w4vi, &gr[3], &gi[3]);
+    // transpose: c[e] lane g = group g element e
+    int16x4_t cr[4], ci[4];
+    coh_tr4_neon(gr[0], gr[1], gr[2], gr[3], cr);
+    coh_tr4_neon(gi[0], gi[1], gi[2], gi[3], ci);
+    const int16x4_t w0r = vdup_n_s16(32767), w0i = vdup_n_s16(0), w4qr = vdup_n_s16(0), w4qi = vdup_n_s16(-32767);
+    // stage 3: (0, 2) twiddle W^0, (1, 3) twiddle W^4
+    int16x4_t er[4], ei[4];
+    er[0] = vadd_s16(cr[0], cr[2]); ei[0] = vadd_s16(ci[0], ci[2]);
+    coh_rot4_neon(vsub_s16(cr[0], cr[2]), vsub_s16(ci[0], ci[2]), w0r, w0i, &er[2], &ei[2]);
+    er[1] = vadd_s16(cr[1], cr[3]); ei[1] = vadd_s16(ci[1], ci[3]);
+    coh_rot4_neon(vsub_s16(cr[1], cr[3]), vsub_s16(ci[1], ci[3]), w4qr, w4qi, &er[3], &ei[3]);
+    // stage 4: (0, 1), (2, 3), twiddle W^0
+    int16x4_t fr[4], fi[4];
+    fr[0] = vadd_s16(er[0], er[1]); fi[0] = vadd_s16(ei[0], ei[1]);
+    coh_rot4_neon(vsub_s16(er[0], er[1]), vsub_s16(ei[0], ei[1]), w0r, w0i, &fr[1], &fi[1]);
+    fr[2] = vadd_s16(er[2], er[3]); fi[2] = vadd_s16(ei[2], ei[3]);
+    coh_rot4_neon(vsub_s16(er[2], er[3]), vsub_s16(ei[2], ei[3]), w0r, w0i, &fr[3], &fi[3]);
+    // the peak in FFT order
+    const int32x4_t q0 = vmlal_s16(vmull_s16(fr[0], fr[0]), fi[0], fi[0]), q1 = vmlal_s16(vmull_s16(fr[1], fr[1]), fi[1], fi[1]);
+    const int32x4_t q2 = vmlal_s16(vmull_s16(fr[2], fr[2]), fi[2], fi[2]), q3 = vmlal_s16(vmull_s16(fr[3], fr[3]), fi[3], fi[3]);
+    const int32x4_t m4 = vmaxq_s32(vmaxq_s32(q0, q1), vmaxq_s32(q2, q3));
+#ifdef __aarch64__
+    const int32x4_t mv = vdupq_n_s32(vmaxvq_s32(m4));
+#else
+    int32x2_t m2 = vpmax_s32(vget_low_s32(m4), vget_high_s32(m4));
+    m2 = vpmax_s32(m2, m2);
+    const int32x4_t mv = vcombine_s32(m2, m2);
+#endif
+    const uint32x4_t none = vdupq_n_u32(16);
+    const uint32x4_t c0 = vbslq_u32(vceqq_s32(q0, mv), vld1q_u32(coh_wfft_bin), none), c1 = vbslq_u32(vceqq_s32(q1, mv), vld1q_u32(coh_wfft_bin + 4), none);
+    const uint32x4_t c2 = vbslq_u32(vceqq_s32(q2, mv), vld1q_u32(coh_wfft_bin + 8), none), c3 = vbslq_u32(vceqq_s32(q3, mv), vld1q_u32(coh_wfft_bin + 12), none);
+    const uint32x4_t c = vminq_u32(vminq_u32(c0, c1), vminq_u32(c2, c3));
+#ifdef __aarch64__
+    return (int) vminvq_u32(c);
+#else
+    uint32x2_t c2m = vpmin_u32(vget_low_u32(c), vget_high_u32(c));
+    c2m = vpmin_u32(c2m, c2m);
+    return (int) vget_lane_u32(c2m, 0);
+#endif
+}
+
+
 static int coh_half_neon(const int16_t *iq, int pos, int first, unsigned thres,
                          const int16x8_t (*ci)[2], uint8_t *out, uint16_t *rel, uint32_t *rho2_out, uint32_t *f_out, uint32_t *k_out, uint32_t *q)
 {
@@ -931,28 +1012,10 @@ static int coh_half_neon(const int16_t *iq, int pos, int first, unsigned thres,
         wi[m] = (int16_t) (sim[m] >> bs);
     }
 
-    // Wide search, first stage: the peak of each 14-block piece over 16 wide bins (two vectors)
+    // Wide search, first stage: the peak of each 14-block piece over 16 wide bins
     int kc[2];
-    for (int h = 0; h < 2; h++) {
-        int32_t p1[COH_WBINS] __attribute__((aligned(16)));
-        const int16_t *pr = wr + h * COH_WBLK / 2, *pi = wi + h * COH_WBLK / 2;
-        const int16x4_t r0 = vld1_s16(pr), r1 = vld1_s16(pr + 4), r2 = vld1_s16(pr + 8), r3 = vld1_s16(pr + 12);
-        const int16x4_t i0 = vld1_s16(pi), i1 = vld1_s16(pi + 4), i2 = vld1_s16(pi + 8), i3 = vld1_s16(pi + 12);
-        for (int j = 0; j < COH_WBINS; j += 8) {
-            int16x8_t ar0 = vdupq_n_s16(0), ai0 = vdupq_n_s16(0), ar1 = vdupq_n_s16(0), ai1 = vdupq_n_s16(0);
-            COH_LROT(coh_wide, j, ar0, ai0, r0, i0, 0, 0);  COH_LROT(coh_wide, j, ar1, ai1, r0, i0, 1, 1);
-            COH_LROT(coh_wide, j, ar0, ai0, r0, i0, 2, 2);  COH_LROT(coh_wide, j, ar1, ai1, r0, i0, 3, 3);
-            COH_LROT(coh_wide, j, ar0, ai0, r1, i1, 0, 4);  COH_LROT(coh_wide, j, ar1, ai1, r1, i1, 1, 5);
-            COH_LROT(coh_wide, j, ar0, ai0, r1, i1, 2, 6);  COH_LROT(coh_wide, j, ar1, ai1, r1, i1, 3, 7);
-            COH_LROT(coh_wide, j, ar0, ai0, r2, i2, 0, 8);  COH_LROT(coh_wide, j, ar1, ai1, r2, i2, 1, 9);
-            COH_LROT(coh_wide, j, ar0, ai0, r2, i2, 2, 10); COH_LROT(coh_wide, j, ar1, ai1, r2, i2, 3, 11);
-            COH_LROT(coh_wide, j, ar0, ai0, r3, i3, 0, 12); COH_LROT(coh_wide, j, ar1, ai1, r3, i3, 1, 13);
-            const int16x8_t sre16 = vaddq_s16(ar0, ar1), sim16 = vaddq_s16(ai0, ai1);
-            vst1q_s32(p1 + j, vmlal_s16(vmull_s16(vget_low_s16(sre16), vget_low_s16(sre16)), vget_low_s16(sim16), vget_low_s16(sim16)));
-            vst1q_s32(p1 + j + 4, vmlal_s16(vmull_s16(vget_high_s16(sre16), vget_high_s16(sre16)), vget_high_s16(sim16), vget_high_s16(sim16)));
-        }
-        kc[h] = coh_argmax(p1, COH_WBINS);
-    }
+    for (int h = 0; h < 2; h++)
+        kc[h] = coh_wide_peak_neon(wr + h * COH_WBLK / 2, wi + h * COH_WBLK / 2);
 
     // Second stage: around each peak, the central fine bins (two vectors); the stronger peak wins
     int k = kc[0], f = 0;

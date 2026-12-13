@@ -560,6 +560,65 @@ static inline __attribute__((always_inline)) __m128i coh_to16_avx2(const int32_t
 }
 
 // One half of the frame, bits first .. first+55, on its own (as coh_half_generic)
+// coh_wide_peak (demod2400x_coherent.h) in SSE, the same arithmetic. Stage 2 and on keep
+// two groups of 4 per vector: after stage 2 A = [g0 | g2], B = [g1 | g3]; a transpose
+// gives [c0 | c1], [c2 | c3] (c_e lane g = group g element e = position 4 g + e), so
+// stages 3 and 4 are between vectors. The peak is found in that order: the largest
+// power, then the lowest bin (coh_wfft_bin) holding it, as coh_argmax
+static int coh_wide_peak_sse(const int16_t *xr, const int16_t *xi)
+{
+    __m128i ar, ai, br, bi, dr, di;
+    coh_rot_sse(_mm_loadu_si128((const __m128i *) xr), _mm_loadu_si128((const __m128i *) xi),
+                _mm_load_si128((const __m128i *) coh_wfft_pre_re), _mm_load_si128((const __m128i *) coh_wfft_pre_im), &ar, &ai);
+    coh_rot_sse(_mm_loadu_si128((const __m128i *) (xr + 8)), _mm_loadu_si128((const __m128i *) (xi + 8)),
+                _mm_load_si128((const __m128i *) (coh_wfft_pre_re + 8)), _mm_load_si128((const __m128i *) (coh_wfft_pre_im + 8)), &br, &bi);
+    // stage 1
+    const __m128i sr = _mm_add_epi16(ar, br), si = _mm_add_epi16(ai, bi);
+    coh_rot_sse(_mm_sub_epi16(ar, br), _mm_sub_epi16(ai, bi),
+                _mm_load_si128((const __m128i *) coh_wfft_w_re), _mm_load_si128((const __m128i *) coh_wfft_w_im), &dr, &di);
+    // stage 2: [s_lo | d_lo] against [s_hi | d_hi], twiddles W^2n in both halves
+    const __m128i w2r0 = _mm_loadl_epi64((const __m128i *) coh_wfft_w2_re), w2i0 = _mm_loadl_epi64((const __m128i *) coh_wfft_w2_im);
+    const __m128i w2r = _mm_unpacklo_epi64(w2r0, w2r0), w2i = _mm_unpacklo_epi64(w2i0, w2i0);
+    const __m128i lr = _mm_unpacklo_epi64(sr, dr), hr = _mm_unpackhi_epi64(sr, dr);
+    const __m128i li = _mm_unpacklo_epi64(si, di), hi = _mm_unpackhi_epi64(si, di);
+    const __m128i Ar = _mm_add_epi16(lr, hr), Ai = _mm_add_epi16(li, hi);
+    __m128i Br, Bi;
+    coh_rot_sse(_mm_sub_epi16(lr, hr), _mm_sub_epi16(li, hi), w2r, w2i, &Br, &Bi);
+    // transpose
+    const __m128i tr0 = _mm_unpacklo_epi16(Ar, Br), tr1 = _mm_unpackhi_epi16(Ar, Br);
+    const __m128i ti0 = _mm_unpacklo_epi16(Ai, Bi), ti1 = _mm_unpackhi_epi16(Ai, Bi);
+    const __m128i Pr = _mm_unpacklo_epi32(tr0, tr1), Qr = _mm_unpackhi_epi32(tr0, tr1);   // [c0 | c1], [c2 | c3]
+    const __m128i Pi = _mm_unpacklo_epi32(ti0, ti1), Qi = _mm_unpackhi_epi32(ti0, ti1);
+    // stage 3: [e0 | e1] = P + Q, [e2 | e3] = (P - Q) [W^0 | W^4]
+    const __m128i w3r = _mm_set_epi16(0, 0, 0, 0, 32767, 32767, 32767, 32767), w3i = _mm_set_epi16(-32767, -32767, -32767, -32767, 0, 0, 0, 0);
+    const __m128i E01r = _mm_add_epi16(Pr, Qr), E01i = _mm_add_epi16(Pi, Qi);
+    __m128i E23r, E23i;
+    coh_rot_sse(_mm_sub_epi16(Pr, Qr), _mm_sub_epi16(Pi, Qi), w3r, w3i, &E23r, &E23i);
+    // stage 4: [f0 | f2] = [e0 | e2] + [e1 | e3], [f1 | f3] = the difference times W^0
+    const __m128i Xr = _mm_unpacklo_epi64(E01r, E23r), Yr = _mm_unpackhi_epi64(E01r, E23r);
+    const __m128i Xi = _mm_unpacklo_epi64(E01i, E23i), Yi = _mm_unpackhi_epi64(E01i, E23i);
+    const __m128i F02r = _mm_add_epi16(Xr, Yr), F02i = _mm_add_epi16(Xi, Yi);
+    __m128i F13r, F13i;
+    coh_rot_sse(_mm_sub_epi16(Xr, Yr), _mm_sub_epi16(Xi, Yi), _mm_set1_epi16(32767), _mm_setzero_si128(), &F13r, &F13i);
+    // powers of f0 .. f3 (4 lanes each), then the peak in that order
+    const __m128i a02 = _mm_unpacklo_epi16(F02r, F02i), b02 = _mm_unpackhi_epi16(F02r, F02i);
+    const __m128i a13 = _mm_unpacklo_epi16(F13r, F13i), b13 = _mm_unpackhi_epi16(F13r, F13i);
+    const __m128i q0 = _mm_madd_epi16(a02, a02), q2 = _mm_madd_epi16(b02, b02);
+    const __m128i q1 = _mm_madd_epi16(a13, a13), q3 = _mm_madd_epi16(b13, b13);
+    __m128i m = _mm_max_epi32(_mm_max_epi32(q0, q1), _mm_max_epi32(q2, q3));
+    m = _mm_max_epi32(m, _mm_shuffle_epi32(m, _MM_SHUFFLE(1, 0, 3, 2)));
+    m = _mm_max_epi32(m, _mm_shuffle_epi32(m, _MM_SHUFFLE(2, 3, 0, 1)));
+    const __m128i none = _mm_set1_epi32(16);
+    const __m128i c0 = _mm_blendv_epi8(none, _mm_load_si128((const __m128i *) coh_wfft_bin), _mm_cmpeq_epi32(q0, m));
+    const __m128i c1 = _mm_blendv_epi8(none, _mm_load_si128((const __m128i *) (coh_wfft_bin + 4)), _mm_cmpeq_epi32(q1, m));
+    const __m128i c2 = _mm_blendv_epi8(none, _mm_load_si128((const __m128i *) (coh_wfft_bin + 8)), _mm_cmpeq_epi32(q2, m));
+    const __m128i c3 = _mm_blendv_epi8(none, _mm_load_si128((const __m128i *) (coh_wfft_bin + 12)), _mm_cmpeq_epi32(q3, m));
+    __m128i c = _mm_min_epu32(_mm_min_epu32(c0, c1), _mm_min_epu32(c2, c3));
+    c = _mm_min_epu32(c, _mm_shuffle_epi32(c, _MM_SHUFFLE(1, 0, 3, 2)));
+    c = _mm_min_epu32(c, _mm_shuffle_epi32(c, _MM_SHUFFLE(2, 3, 0, 1)));
+    return _mm_cvtsi128_si32(c);
+}
+
 // coh_wide_regroup, 8 blocks at a time: rotate by wide bin k (transposed table), sum
 // each 4 with horizontal adds (int16, wrapping, so any order gives the same), >> 2
 static inline __attribute__((always_inline))
@@ -633,26 +692,10 @@ static int coh_half_avx2(const int16_t *iq, int pos, int first, unsigned thres, 
         wi[m] = (int16_t) (sim[m] >> bs);
     }
 
-    // Wide search, first stage: the peak of each 14-block piece over 16 wide bins, 8 per
-    // vector; re^2 + im^2 by madd of interleaved (re, im)
+    // Wide search, first stage: the peak of each 14-block piece over 16 wide bins
     int kc[2];
-    for (int h = 0; h < 2; h++) {
-        int32_t p1[COH_WBINS];
-        for (int j = 0; j < COH_WBINS; j += 8) {
-            __m128i s16r = _mm_setzero_si128(), s16i = _mm_setzero_si128();
-            for (int m = 0; m < COH_WBLK / 2; m++) {
-                __m128i rr, ri;
-                coh_rot_sse(_mm_set1_epi16(wr[h * COH_WBLK / 2 + m]), _mm_set1_epi16(wi[h * COH_WBLK / 2 + m]),
-                            _mm_loadu_si128((const __m128i *) &coh_wide_re[m][j]), _mm_loadu_si128((const __m128i *) &coh_wide_im[m][j]), &rr, &ri);
-                s16r = _mm_add_epi16(s16r, rr);
-                s16i = _mm_add_epi16(s16i, ri);
-            }
-            const __m128i lo = _mm_unpacklo_epi16(s16r, s16i), hi = _mm_unpackhi_epi16(s16r, s16i);
-            _mm_storeu_si128((__m128i *) (p1 + j), _mm_madd_epi16(lo, lo));
-            _mm_storeu_si128((__m128i *) (p1 + j + 4), _mm_madd_epi16(hi, hi));
-        }
-        kc[h] = coh_argmax(p1, COH_WBINS);
-    }
+    for (int h = 0; h < 2; h++)
+        kc[h] = coh_wide_peak_sse(wr + h * COH_WBLK / 2, wi + h * COH_WBLK / 2);
 
     // Second stage: around each peak, the central fine bins; the stronger peak wins
     int k = kc[0], f = 0;

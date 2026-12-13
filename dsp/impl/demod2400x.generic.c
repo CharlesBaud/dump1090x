@@ -298,7 +298,7 @@ static int coh_half_generic(const int16_t *iq, int pos, int first, unsigned thre
         if (coh_abs(im) > bmax) bmax = coh_abs(im);
     }
     const int bs = coh_shift(bmax, COH_WIDE_BITS);
-    int16_t wr[COH_WBLK], wi[COH_WBLK];
+    int16_t wr[COH_WBLK + 2] = { 0 }, wi[COH_WBLK + 2] = { 0 };     // 16 readable per piece
     for (int m = 0; m < COH_WBLK; m++) {
         wr[m] = (int16_t) (sre[m] >> bs);
         wi[m] = (int16_t) (sim[m] >> bs);
@@ -306,20 +306,8 @@ static int coh_half_generic(const int16_t *iq, int pos, int first, unsigned thre
 
     // Wide search, first stage: the peak of each 14-block piece over 16 wide bins
     int kc[2];
-    for (int h = 0; h < 2; h++) {
-        int32_t p1[COH_WBINS];
-        for (int k = 0; k < COH_WBINS; k++) {
-            int16_t re = 0, im = 0;
-            for (int m = 0; m < COH_WBLK / 2; m++) {
-                const coh_c16 r = coh_rot((coh_c16) { wr[h * COH_WBLK / 2 + m], wi[h * COH_WBLK / 2 + m] },
-                                          (coh_c16) { coh_wide_re[m][k], coh_wide_im[m][k] });
-                re = (int16_t) (re + r.re);
-                im = (int16_t) (im + r.im);
-            }
-            p1[k] = re * re + im * im;
-        }
-        kc[h] = coh_argmax(p1, COH_WBINS);
-    }
+    for (int h = 0; h < 2; h++)
+        kc[h] = coh_wide_peak(wr + h * COH_WBLK / 2, wi + h * COH_WBLK / 2);
 
     // Second stage: around each peak, the central fine bins; the stronger peak wins
     int k = kc[0], f = 0;

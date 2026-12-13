@@ -68,16 +68,34 @@ def wbin_w(k):
     """Wide bin k as radians per chip."""
     return 2 * math.pi * WBIN_HZ * (k - (WBINS - 1) / 2.0) / CHIP_RATE
 
-# Wide search: e^{-j w_k t_m}, t_m the centre of 2-bit block m from the start of the half,
-# in chips; [block][bin]. The first stage uses rows 0 .. WBLK/2 - 1 for both pieces
-for part, fn in (('RE', math.cos), ('IM', math.sin)):
-    print('// Wide search e^{-j w t}: %s part, [2-bit block][bin]' % ('real' if part == 'RE' else 'imaginary'))
-    print('static const int16_t coh_wide_%s[COH_WBLK][COH_WBINS] __attribute__((aligned(32))) = {' % part.lower())
-    for m in range(WBLK):
-        t = 2 * (m * WBITS + (WBITS - 1) / 2.0)
-        vals = [q15(fn(-wbin_w(k) * t)) for k in range(WBINS)]
-        print('  {\n' + rows(vals, 8) + '\n  },')
-    print('};\n')
+# Wide search, first stage, as a 16-point DFT (coh_wide_peak): the 14 blocks of a piece
+# rotated by e^{-j pi n / 16} (a half bin, so that no bin is at 0 Hz; 0 for the padding
+# blocks 14, 15), then radix-2 decimation in frequency with twiddles W^n = e^{-j 2 pi n / 16}.
+# Bin k (centre WBIN_HZ (k - 7.5)) is DFT output (k + 8) mod 16, which the in-place
+# transform leaves at position bitrev4((k + 8) mod 16). Over the 14 blocks these powers
+# are those of e^{-j w_k t_m}, t_m the block centres, up to a phase per bin
+WFFT = 16
+def bitrev(v, bits):
+    return int(format(v, '0%db' % bits)[::-1], 2)
+pre = [(q15(math.cos(-math.pi * n / WFFT)), q15(math.sin(-math.pi * n / WFFT))) if n < WBLK // 2 else (0, 0) for n in range(WFFT)]
+tw = [(q15(math.cos(-2 * math.pi * n / WFFT)), q15(math.sin(-2 * math.pi * n / WFFT))) for n in range(WFFT // 2)]
+pos = [bitrev((k + WFFT // 2) % WFFT, 4) for k in range(WBINS)]
+binat = [0] * WFFT
+for k, p in enumerate(pos):
+    binat[(p & 3) * 4 + (p >> 2)] = k
+print('// Wide FFT: half-bin pre-rotation e^{-j pi n / 16} (0 for n >= 14)')
+print('static const int16_t coh_wfft_pre_re[16] __attribute__((aligned(16))) = {\n' + rows([a for a, _ in pre], 8) + '\n};')
+print('static const int16_t coh_wfft_pre_im[16] __attribute__((aligned(16))) = {\n' + rows([b for _, b in pre], 8) + '\n};')
+print('// Wide FFT twiddles W^n = e^{-j 2 pi n / 16}, n = 0 .. 7, and W^2n, n = 0 .. 3')
+print('static const int16_t coh_wfft_w_re[8] __attribute__((aligned(16))) = {\n' + rows([a for a, _ in tw], 8) + '\n};')
+print('static const int16_t coh_wfft_w_im[8] __attribute__((aligned(16))) = {\n' + rows([b for _, b in tw], 8) + '\n};')
+print('static const int16_t coh_wfft_w2_re[4] __attribute__((aligned(8))) = {\n' + rows([tw[2 * n][0] for n in range(4)], 8) + '\n};')
+print('static const int16_t coh_wfft_w2_im[4] __attribute__((aligned(8))) = {\n' + rows([tw[2 * n][1] for n in range(4)], 8) + '\n};')
+print('// Wide FFT: in-place position of bin k, bitrev4((k + 8) mod 16)')
+print('static const uint8_t coh_wfft_pos[COH_WBINS] = {\n' + rows(pos, 8) + '\n};')
+print('// Wide FFT, SIMD layout (4 vectors of 4: vector p & 3, lane p >> 2 holds position p):')
+print('// the bin at vector e, lane g is coh_wfft_bin[4 e + g]')
+print('static const uint32_t coh_wfft_bin[16] __attribute__((aligned(16))) = {\n' + rows(binat, 8) + '\n};\n')
 
 # The same phasors transposed, [bin][2-bit block], for rotating all blocks by one bin
 # (coh_wide_regroup); padded to 32 blocks with zeros
