@@ -840,10 +840,13 @@ static uint32_t coh_chips32_neon(const int16_t *iq, int pos, const int16x8_t (*c
 // so it narrows to int16 first, and only -2^13 needs the clamp to -(2^13 - 1);
 // [aI aQ bI bQ] of 4 bits are then split by two unzips (vuzp: on the Pi 3 the four
 // vtrn this replaced took 3 cycles each, plus register copies)
-static void coh_chips16_neon(const int32_t *c32, int n, int shift,
-                             int16_t *ar, int16_t *ai, int16_t *br, int16_t *bi)
+// Also returns the sum of the bits' pulse amplitudes for the clamp (coh_amp16 of the
+// larger chip), made while the chips are in registers
+static int32_t coh_chips16_neon(const int32_t *c32, int n, int shift,
+                                int16_t *ar, int16_t *ai, int16_t *br, int16_t *bi)
 {
     const int32x4_t sh = vdupq_n_s32(-shift);
+    int32x4_t asum = vdupq_n_s32(0);
     const int16x8_t nlim = vdupq_n_s16(-((1 << COH_CHIP_BITS) - 1));
     for (int i = 0; i < n; i += 4) {
 #define COH_N2(k) vmaxq_s16(vcombine_s16(vmovn_s32(vshlq_s32(vld1q_s32(c32 + 4 * i + 8 * (k)), sh)), \
@@ -856,7 +859,18 @@ static void coh_chips16_neon(const int32_t *c32, int n, int shift,
         vst1_s16(ai + i, vget_high_s16(v.val[0]));
         vst1_s16(br + i, vget_low_s16(v.val[1]));
         vst1_s16(bi + i, vget_high_s16(v.val[1]));
+        // |z| ~ max(|re|, |im|) + min(|re|, |im|) / 2 of each chip; the larger of the bit's two
+        const int16x8_t aa = vabsq_s16(v.val[0]), ab = vabsq_s16(v.val[1]);
+        const int16x4_t ma = vsra_n_s16(vmax_s16(vget_low_s16(aa), vget_high_s16(aa)), vmin_s16(vget_low_s16(aa), vget_high_s16(aa)), 1);
+        const int16x4_t mb = vsra_n_s16(vmax_s16(vget_low_s16(ab), vget_high_s16(ab)), vmin_s16(vget_low_s16(ab), vget_high_s16(ab)), 1);
+        asum = vaddw_s16(asum, vmax_s16(ma, mb));
     }
+#ifdef __aarch64__
+    return vaddvq_s32(asum);
+#else
+    const int32x2_t a2 = vadd_s32(vget_low_s32(asum), vget_high_s32(asum));
+    return vget_lane_s32(vpadd_s32(a2, a2), 0);
+#endif
 }
 
 // One half of the frame, bits first .. first+55, on its own (as coh_half_generic)
@@ -978,38 +992,19 @@ static int coh_half_neon(const int16_t *iq, int pos, int first, unsigned thres,
     // Chips and their shift
     const uint32_t cmax = coh_chips32_neon(iq, pos + 12 * first, ci, c32);
     const int cs = coh_shift(cmax, COH_CHIP_BITS);
-    coh_chips16_neon(c32, COH_HALF, cs, ar, ai, br, bi);
+    const int32_t asum = coh_chips16_neon(c32, COH_HALF, cs, ar, ai, br, bi);
 
-    // Amplitude clamp at 0.9 x the mean pulse amplitude (coh_oct16)
-    {
-        int32x4_t acc = vdupq_n_s32(0);
-        for (int i = 0; i < COH_HALF; i += 8) {
-            const int16x8_t xar = vabsq_s16(vld1q_s16(ar + i)), xai = vabsq_s16(vld1q_s16(ai + i));
-            const int16x8_t xbr = vabsq_s16(vld1q_s16(br + i)), xbi = vabsq_s16(vld1q_s16(bi + i));
-            const int16x8_t ma = vaddq_s16(vmaxq_s16(xar, xai), vshrq_n_s16(vminq_s16(xar, xai), 1));
-            const int16x8_t mb = vaddq_s16(vmaxq_s16(xbr, xbi), vshrq_n_s16(vminq_s16(xbr, xbi), 1));
-            acc = vpadalq_s16(acc, vmaxq_s16(ma, mb));
-        }
-#ifdef __aarch64__
-        const int32_t asum = vaddvq_s32(acc);
-#else
-        int32x2_t a2 = vadd_s32(vget_low_s32(acc), vget_high_s32(acc));
-        const int32_t asum = vget_lane_s32(vpadd_s32(a2, a2), 0);
-#endif
-        const int16_t lim = coh_clamp_limit(asum), lim2 = coh_clamp_limit2(lim);
-        const int16x8_t l = vdupq_n_s16(lim), nl = vdupq_n_s16((int16_t) -lim);
-        const int16x8_t l2 = vdupq_n_s16(lim2), nl2 = vdupq_n_s16((int16_t) -lim2);
-        int16_t *re[2] = { ar, br }, *im[2] = { ai, bi };
-        for (int h = 0; h < 2; h++)
-            for (int i = 0; i < COH_HALF; i += 8) {
-                const int16x8_t x = vmaxq_s16(vminq_s16(vld1q_s16(re[h] + i), l), nl);
-                const int16x8_t y = vmaxq_s16(vminq_s16(vld1q_s16(im[h] + i), l), nl);
-                const int16x8_t u = vmaxq_s16(vminq_s16(vaddq_s16(x, y), l2), nl2);
-                const int16x8_t v = vmaxq_s16(vminq_s16(vsubq_s16(x, y), l2), nl2);
-                vst1q_s16(re[h] + i, vhaddq_s16(u, v));
-                vst1q_s16(im[h] + i, vhsubq_s16(u, v));
-            }
-    }
+    // Amplitude clamp at 0.9 x the mean pulse amplitude (coh_oct16), done as each
+    // block is loaded below
+    const int16_t lim = coh_clamp_limit(asum), lim2 = coh_clamp_limit2(lim);
+    const int16x8_t cl = vdupq_n_s16(lim), ncl = vdupq_n_s16((int16_t) -lim);
+    const int16x8_t cl2 = vdupq_n_s16(lim2), ncl2 = vdupq_n_s16((int16_t) -lim2);
+#define COH_OCT(re, im) do { \
+        const int16x8_t x_ = vmaxq_s16(vminq_s16(re, cl), ncl), y_ = vmaxq_s16(vminq_s16(im, cl), ncl); \
+        const int16x8_t u_ = vmaxq_s16(vminq_s16(vaddq_s16(x_, y_), cl2), ncl2); \
+        const int16x8_t v_ = vmaxq_s16(vminq_s16(vsubq_s16(x_, y_), cl2), ncl2); \
+        re = vhaddq_s16(u_, v_); im = vhsubq_s16(u_, v_); \
+    } while (0)
 
     // Carrier sample of each bit: the chip with the larger magnitude (|a|^2 >= |b|^2,
     // int32), as a 16-bit lane mask per bit; then 2-bit block sums of the samples, normalised
@@ -1018,7 +1013,10 @@ static int coh_half_neon(const int16_t *iq, int pos, int first, unsigned thres,
     uint32x4_t mxb = vdupq_n_u32(0);
     for (int m = 0; m < COH_NBLOCKS; m++) {
         const int i = m * COH_BLOCK;
-        const int16x8_t xar = vld1q_s16(ar + i), xai = vld1q_s16(ai + i), xbr = vld1q_s16(br + i), xbi = vld1q_s16(bi + i);
+        int16x8_t xar = vld1q_s16(ar + i), xai = vld1q_s16(ai + i), xbr = vld1q_s16(br + i), xbi = vld1q_s16(bi + i);
+        COH_OCT(xar, xai);
+        COH_OCT(xbr, xbi);
+        vst1q_s16(ar + i, xar); vst1q_s16(ai + i, xai); vst1q_s16(br + i, xbr); vst1q_s16(bi + i, xbi);
         const int32x4_t pal = vmlal_s16(vmull_s16(vget_low_s16(xar), vget_low_s16(xar)), vget_low_s16(xai), vget_low_s16(xai));
         const int32x4_t pah = vmlal_s16(vmull_s16(vget_high_s16(xar), vget_high_s16(xar)), vget_high_s16(xai), vget_high_s16(xai));
         const int32x4_t pbl = vmlal_s16(vmull_s16(vget_low_s16(xbr), vget_low_s16(xbr)), vget_low_s16(xbi), vget_low_s16(xbi));
@@ -1030,6 +1028,7 @@ static int coh_half_neon(const int16_t *iq, int pos, int first, unsigned thres,
         vst1q_s32(sim + 4 * m, s2i);
         mxb = vmaxq_u32(mxb, vmaxq_u32(vreinterpretq_u32_s32(vabsq_s32(s2r)), vreinterpretq_u32_s32(vabsq_s32(s2i))));
     }
+#undef COH_OCT
 #ifdef __aarch64__
     const uint32_t bmax = vmaxvq_u32(mxb);
 #else
