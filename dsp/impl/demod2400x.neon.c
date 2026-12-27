@@ -522,8 +522,7 @@ static inline __attribute__((always_inline)) iq16x16_neon_t iqconv_load_sc16q11_
 // Same as iqconv_dc_block() for a full block. off = [I, Q] offsets; the block sum
 // of (raw - corr) is sum(raw) - 16 * corr, so the serial part is just a few ops.
 static inline __attribute__((always_inline))
-void iqconv_block_neon(const iq16x16_neon_t r, int16_t * restrict out, int32x2_t *off,
-                       uint64x2_t *acc_power)
+void iqconv_block_neon(const iq16x16_neon_t r, int16_t * restrict out, int32x2_t *off)
 {
     const int32x2_t corr = vrshr_n_s32(*off, IQ_DC_SHIFT);              // (off + 8192) >> 14
     const int32x2_t sums = hsum2_s32x4_neon(vpaddlq_s16(vaddq_s16(r.i[0], r.i[1])),
@@ -534,57 +533,44 @@ void iqconv_block_neon(const iq16x16_neon_t r, int16_t * restrict out, int32x2_t
     const int16x8_t ci = vdupq_lane_s16(c16, 0);
     const int16x8_t cq = vdupq_lane_s16(c16, 1);
 
-    uint32x4_t power = vdupq_n_u32(0);
     for (int h = 0; h < 2; ++h) {
         int16x8x2_t x;
         x.val[0] = clamp12_s16x8_neon(vsubq_s16(r.i[h], ci));
         x.val[1] = clamp12_s16x8_neon(vsubq_s16(r.q[h], cq));
         vst2q_s16(out + 16 * h, x);
-
-        const uint32x4_t m0 = vreinterpretq_u32_s32(
-            vmlal_s16(vmull_s16(vget_low_s16(x.val[0]), vget_low_s16(x.val[0])), vget_low_s16(x.val[1]), vget_low_s16(x.val[1])));
-        const uint32x4_t m1 = vreinterpretq_u32_s32(
-            vmlal_s16(vmull_s16(vget_high_s16(x.val[0]), vget_high_s16(x.val[0])), vget_high_s16(x.val[1]), vget_high_s16(x.val[1])));
-        power = vaddq_u32(power, vaddq_u32(m0, m1));
     }
-
-    *acc_power = vpadalq_u32(*acc_power, power);
 }
 
 #define IQDATA_CONV_NEON_BODY(fmt)                                                            \
     int16_t * restrict out = (int16_t *) out_u;                                               \
     int32x2_t off = vld1_s32(dc_in);                                                      \
-    uint64x2_t acc_power = vdupq_n_u64(0);                                                    \
     unsigned n = 0;                                                                           \
                                                                                               \
     for (; n + IQ_DC_BLOCK <= len; n += IQ_DC_BLOCK)                                          \
-        iqconv_block_neon(iqconv_load_##fmt##_neon(in + n), out + 2 * n, &off, &acc_power);       \
+        iqconv_block_neon(iqconv_load_##fmt##_neon(in + n), out + 2 * n, &off);                   \
                                                                                               \
     vst1_s32(dc_out, off);                                                                 \
-    uint64_t sum_power = vgetq_lane_u64(acc_power, 0) + vgetq_lane_u64(acc_power, 1);         \
                                                                                               \
     if (n < len) {                                                                            \
         int16_t raw[2 * IQ_DC_BLOCK];                                                         \
         iqconv_raw_##fmt(in + n, raw, len - n);                                               \
-        iqconv_dc_block(raw, out + 2 * n, len - n, dc_out, &sum_power);                    \
-    }                                                                                         \
-                                                                                              \
-    iqconv_stats(sum_power, len, out_power);
+        iqconv_dc_block(raw, out + 2 * n, len - n, dc_out);                                  \
+    }
 
 void STARCH_IMPL(iqdata_conv_uc8, neon) (const uc8_t * restrict in, uint16_t * restrict out_u, unsigned len,
-                                         const int32_t *dc_in, int32_t *dc_out, double *out_power)
+                                         const int32_t *dc_in, int32_t *dc_out)
 {
     IQDATA_CONV_NEON_BODY(uc8)
 }
 
 void STARCH_IMPL(iqdata_conv_sc16, neon) (const sc16_t * restrict in, uint16_t * restrict out_u, unsigned len,
-                                          const int32_t *dc_in, int32_t *dc_out, double *out_power)
+                                          const int32_t *dc_in, int32_t *dc_out)
 {
     IQDATA_CONV_NEON_BODY(sc16)
 }
 
 void STARCH_IMPL(iqdata_conv_sc16q11, neon) (const sc16_t * restrict in, uint16_t * restrict out_u, unsigned len,
-                                             const int32_t *dc_in, int32_t *dc_out, double *out_power)
+                                             const int32_t *dc_in, int32_t *dc_out)
 {
     IQDATA_CONV_NEON_BODY(sc16q11)
 }

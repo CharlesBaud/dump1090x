@@ -27,7 +27,8 @@
 // (-2048..+2047) into the FIFO buffer (stored as uint16_t), instead of magnitudes.
 //
 // The iqdata_conv_* kernels also remove DC; the filter state is kept in
-// converter_state between calls. They give no mean level (0: see iqconv_stats())
+// converter_state between calls. They give no mean level or power
+// (0): what needs them takes them from the I/Q or the magnitudes
 // and accept NULL for the level/power outputs.
 //
 
@@ -44,9 +45,11 @@ static void convert_iq_uc8(void *iq_data,
 {
     const uc8_t *in = (const uc8_t *) iq_data;
 
-    starch_iqdata_conv_uc8(in, mag_data, nsamples, state->dc_offset, state->dc_offset, out_mean_power);
+    starch_iqdata_conv_uc8(in, mag_data, nsamples, state->dc_offset, state->dc_offset);
     if (out_mean_level)
-        *out_mean_level = 0;    // not computed for I/Q (see iqconv_stats())
+        *out_mean_level = 0;
+    if (out_mean_power)
+        *out_mean_power = 0;
 }
 
 static void convert_iq_sc16(void *iq_data,
@@ -58,9 +61,11 @@ static void convert_iq_sc16(void *iq_data,
 {
     const sc16_t *in = (const sc16_t *) iq_data;
 
-    starch_iqdata_conv_sc16(in, mag_data, nsamples, state->dc_offset, state->dc_offset, out_mean_power);
+    starch_iqdata_conv_sc16(in, mag_data, nsamples, state->dc_offset, state->dc_offset);
     if (out_mean_level)
-        *out_mean_level = 0;    // not computed for I/Q (see iqconv_stats())
+        *out_mean_level = 0;
+    if (out_mean_power)
+        *out_mean_power = 0;
 }
 
 static void convert_iq_sc16q11(void *iq_data,
@@ -72,9 +77,11 @@ static void convert_iq_sc16q11(void *iq_data,
 {
     const sc16_t *in = (const sc16_t *) iq_data;
 
-    starch_iqdata_conv_sc16q11(in, mag_data, nsamples, state->dc_offset, state->dc_offset, out_mean_power);
+    starch_iqdata_conv_sc16q11(in, mag_data, nsamples, state->dc_offset, state->dc_offset);
     if (out_mean_level)
-        *out_mean_level = 0;    // not computed for I/Q (see iqconv_stats())
+        *out_mean_level = 0;
+    if (out_mean_power)
+        *out_mean_power = 0;
 }
 
 #endif /* DEMOD_2400X */

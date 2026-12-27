@@ -389,17 +389,10 @@ static inline __attribute__((always_inline)) iq16x16_avx2_t iqconv_load_sc16q11_
 }
 
 // Add the 8 x u32 lanes of v into the 4 x u64 lanes of acc
-static inline __attribute__((always_inline)) __m256i acc_u32x8_u64_avx2(const __m256i acc, const __m256i v)
-{
-    const __m256i zero = _mm256_setzero_si256();
-    return _mm256_add_epi64(acc, _mm256_add_epi64(_mm256_unpacklo_epi32(v, zero), _mm256_unpackhi_epi32(v, zero)));
-}
-
 // Same as iqconv_dc_block() for a full block. The block sum of (raw - corr) is
 // sum(raw) - 16 * corr, so the serial part is just a few scalar ops.
 static inline __attribute__((always_inline))
-void iqconv_block_avx2(const iq16x16_avx2_t r, int16_t * restrict out, int32_t *off_i, int32_t *off_q,
-                       __m256i *acc_power)
+void iqconv_block_avx2(const iq16x16_avx2_t r, int16_t * restrict out, int32_t *off_i, int32_t *off_q)
 {
     const int32_t corr_i = (*off_i + (1 << (IQ_DC_SHIFT - 1))) >> IQ_DC_SHIFT;
     const int32_t corr_q = (*off_q + (1 << (IQ_DC_SHIFT - 1))) >> IQ_DC_SHIFT;
@@ -415,59 +408,43 @@ void iqconv_block_avx2(const iq16x16_avx2_t r, int16_t * restrict out, int32_t *
 
     const __m256i corr = _mm256_set1_epi32((int32_t) (((uint32_t) corr_q << 16) | (uint16_t) corr_i));
 
-    __m256i power = _mm256_setzero_si256();
     for (int h = 0; h < 2; ++h) {
         const __m256i x = clamp12_s16x16_avx2(_mm256_sub_epi16(r.v[h], corr));
         _mm256_storeu_si256((__m256i *) (out + 16 * h), x);
-
-        const __m256i m = _mm256_madd_epi16(x, x);              // I * I + Q * Q per sample
-        power = _mm256_add_epi32(power, m);
     }
-
-    *acc_power = acc_u32x8_u64_avx2(*acc_power, power);
-}
-
-static inline __attribute__((always_inline)) uint64_t hsum_u64x4_avx2(const __m256i v)
-{
-    const __m128i s = _mm_add_epi64(_mm256_castsi256_si128(v), _mm256_extracti128_si256(v, 1));
-    return (uint64_t) _mm_cvtsi128_si64(s) + (uint64_t) _mm_extract_epi64(s, 1);
 }
 
 #define IQDATA_CONV_AVX2_BODY(fmt)                                                            \
     int16_t * restrict out = (int16_t *) out_u;                                               \
     int32_t off_i = dc_in[0], off_q = dc_in[1];                                       \
-    __m256i acc_power = _mm256_setzero_si256();                                               \
     unsigned n = 0;                                                                           \
                                                                                               \
     for (; n + IQ_DC_BLOCK <= len; n += IQ_DC_BLOCK)                                          \
-        iqconv_block_avx2(iqconv_load_##fmt##_avx2(in + n), out + 2 * n, &off_i, &off_q, &acc_power); \
+        iqconv_block_avx2(iqconv_load_##fmt##_avx2(in + n), out + 2 * n, &off_i, &off_q); \
                                                                                               \
     dc_out[0] = off_i;                                                                     \
     dc_out[1] = off_q;                                                                     \
-    uint64_t sum_power = hsum_u64x4_avx2(acc_power);                                          \
                                                                                               \
     if (n < len) {                                                                            \
         int16_t raw[2 * IQ_DC_BLOCK];                                                         \
         iqconv_raw_##fmt(in + n, raw, len - n);                                               \
-        iqconv_dc_block(raw, out + 2 * n, len - n, dc_out, &sum_power);                    \
-    }                                                                                         \
-                                                                                              \
-    iqconv_stats(sum_power, len, out_power);
+        iqconv_dc_block(raw, out + 2 * n, len - n, dc_out);                                  \
+    }
 
 void STARCH_IMPL(iqdata_conv_uc8, avx2) (const uc8_t * restrict in, uint16_t * restrict out_u, unsigned len,
-                                         const int32_t *dc_in, int32_t *dc_out, double *out_power)
+                                         const int32_t *dc_in, int32_t *dc_out)
 {
     IQDATA_CONV_AVX2_BODY(uc8)
 }
 
 void STARCH_IMPL(iqdata_conv_sc16, avx2) (const sc16_t * restrict in, uint16_t * restrict out_u, unsigned len,
-                                          const int32_t *dc_in, int32_t *dc_out, double *out_power)
+                                          const int32_t *dc_in, int32_t *dc_out)
 {
     IQDATA_CONV_AVX2_BODY(sc16)
 }
 
 void STARCH_IMPL(iqdata_conv_sc16q11, avx2) (const sc16_t * restrict in, uint16_t * restrict out_u, unsigned len,
-                                             const int32_t *dc_in, int32_t *dc_out, double *out_power)
+                                             const int32_t *dc_in, int32_t *dc_out)
 {
     IQDATA_CONV_AVX2_BODY(sc16q11)
 }

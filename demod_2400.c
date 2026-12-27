@@ -576,8 +576,11 @@ uint16_t *getMagnitude(struct mag_buf *mag)
 void demodulate2400iq(struct mag_buf *mag)
 {
     struct mag_buf m = *mag;
-    if ((m.data = getMagnitude(mag)) != NULL)
-        demodulate2400(&m);
+    if ((m.data = getMagnitude(mag)) == NULL)
+        return;
+    // The I/Q converters give no mean power, the noise estimate needs it
+    starch_mean_power_u16(m.data + m.overlap, m.validLength - m.overlap, &m.mean_level, &m.mean_power);
+    demodulate2400(&m);
 }
 #endif
 

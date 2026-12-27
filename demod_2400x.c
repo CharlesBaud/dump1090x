@@ -946,6 +946,27 @@ static void demodulateBlock(struct mag_buf *mag, struct staticdata_t *st, uint16
    Modes.stats_current.noise_power_count += newlen;
 }
 
+// Mean power of the new samples (12-bit full scale 2048 = 1.0), for the noise estimate:
+// from one window of 56 samples in 64, 40,000 a minute, which is close to the mean of all
+// of them for next to no CPU (interleaved I, Q)
+static double windowPower(const struct mag_buf *mag)
+{
+    enum { WINDOW = 56, EVERY = 64 };
+    const int16_t *iq = (const int16_t *) mag->data + 2 * mag->overlap;
+    const unsigned newlen = mag->validLength - mag->overlap;
+    uint64_t sum = 0;
+    unsigned count = 0;
+    for (unsigned at = 0; at < newlen; at += WINDOW * EVERY) {
+        const unsigned n = MIN((unsigned) WINDOW, newlen - at);
+        int32_t e = 0;                          // <= 56 * 2^23
+        for (unsigned i = 2 * at; i < 2 * (at + n); i++)
+            e += iq[i] * iq[i];
+        sum += (uint32_t) e;
+        count += n;
+    }
+    return count ? sum / 2048.0 / 2048.0 / count : 0;
+}
+
 void demodulate2400x(struct mag_buf *mag)
 {
    static struct staticdata_t stdata;
@@ -960,11 +981,14 @@ void demodulate2400x(struct mag_buf *mag)
    if ((Modes.adaptive_burst_control || Modes.adaptive_range_control) && (amag = getMagnitude(mag)) == NULL)
        return;
 
+   const double mean_power = windowPower(mag);
+
    // Each piece: the previous piece's last 'overlap' samples, then up to
    // DEMOD_BLOCK new ones, just as if the FIFO buffers were that size
    for (unsigned start = 0; start < newlen; start += DEMOD_BLOCK) {
        struct mag_buf piece = *mag;
        piece.data = magbuf_sample(mag, start);
+       piece.mean_power = mean_power;
        piece.validLength = overlap + MIN(DEMOD_BLOCK, newlen - start);
        piece.totalLength = MIN(mag->totalLength - start, overlap + DEMOD_BLOCK);
        piece.sampleTimestamp = mag->sampleTimestamp + start * 12e6 / Modes.sample_rate;

@@ -1,6 +1,6 @@
 // Part of dump1090, a Mode S message decoder for RTLSDR devices.
 //
-// demod2400x_iqconv.h: DC removal and the power sum shared by the
+// demod2400x_iqconv.h: DC removal shared by the
 // iqdata_conv_* starch kernels (dsp/impl/demod2400x.*.c). The SIMD versions
 // use these for their tails, so every flavour gives the same bits.
 //
@@ -55,15 +55,12 @@ static inline void iqconv_raw_sc16q11(const sc16_t *in, int16_t *raw, unsigned n
     }
 }
 
-// Remove DC from one block of n <= IQ_DC_BLOCK samples, clamp to 12 bits,
-// and add the block to the power sum
-static inline void iqconv_dc_block(const int16_t *raw, int16_t *out, unsigned n,
-                                   int32_t *offset, uint64_t *sum_power)
+// Remove DC from one block of n <= IQ_DC_BLOCK samples and clamp to 12 bits
+static inline void iqconv_dc_block(const int16_t *raw, int16_t *out, unsigned n, int32_t *offset)
 {
     const int32_t corr_i = (offset[0] + (1 << (IQ_DC_SHIFT - 1))) >> IQ_DC_SHIFT;
     const int32_t corr_q = (offset[1] + (1 << (IQ_DC_SHIFT - 1))) >> IQ_DC_SHIFT;
     int32_t sum_i = 0, sum_q = 0;
-    uint32_t power = 0;
 
     for (unsigned k = 0; k < n; ++k) {
         int32_t ii = raw[2 * k] - corr_i;
@@ -75,23 +72,10 @@ static inline void iqconv_dc_block(const int16_t *raw, int16_t *out, unsigned n,
         qq = iqconv_clamp12(qq);
         out[2 * k]     = (int16_t) ii;
         out[2 * k + 1] = (int16_t) qq;
-
-        uint32_t magsq = (uint32_t) (ii * ii + qq * qq);   // <= 2^23
-        power += magsq;
     }
 
     offset[0] += sum_i;
     offset[1] += sum_q;
-    *sum_power += power;
-}
-
-// Mean power, normalised so 12-bit full scale (2048) = 1.0. No mean level: it needs a
-// square root per sample, and its only user, the Mode A/C demodulator, takes it from
-// the magnitudes it makes anyway (demodulate2400AC())
-static inline void iqconv_stats(uint64_t sum_power, unsigned len, double *out_power)
-{
-    if (out_power != NULL)
-        *out_power = len ? (double) sum_power / 2048.0 / 2048.0 / len : 0;
 }
 
 #endif
