@@ -16,6 +16,7 @@
 // 1. Chips: complex filter outputs at t = pos + 96 + 6k (bit i: chips 2i, 2i+1),
 //    same polyphase table as upsample12, 16x16 -> 32-bit sums. They are shifted so
 //    the largest of the half is below 2^COH_CHIP_BITS and clamped to that, as int16.
+//    Then each is clamped to an octagon at 0.9 x the mean pulse amplitude (coh_oct16).
 // 2. Carrier sample of each bit: x_a if |x_a|^2 >= |x_b|^2 (int32), else x_b (one pulse
 //    per bit, in the larger chip unless noise wins). 28 block sums of 2 bits,
 //    normalised below 2^COH_WIDE_BITS (int16).
@@ -113,6 +114,49 @@ static inline int16_t coh_chip16(int32_t v, int shift)
     const int32_t lim = (1 << COH_CHIP_BITS) - 1;
     v >>= shift;
     return (int16_t) (v > lim ? lim : v < -lim ? -lim : v);
+}
+
+// Amplitude clamp of the int16 chips of a half (idea from dump1090-aw by TomMuc, which
+// limits its samples to a multiple of their mean amplitude): no chip may be stronger
+// than COH_CLAMP_NUM / COH_CLAMP_DEN of the mean pulse amplitude, so a stronger frame
+// overlapping this one can't take over the frequency search or the bit reliabilities.
+// Pulse amplitude of a bit: the larger of its two chips, |z| ~ max(|re|, |im|) +
+// min(|re|, |im|) / 2. The limit is an octagon, so it scales amplitude and bends the
+// phase little: re and im clamped to +-L, then (re + im) and (re - im) to +-L * sqrt(2),
+// and back. All in int16: chips < 2^13, so amplitudes < 1.5 * 2^13, L < 2^14 and
+// (re +- im) < 2^15
+#define COH_CLAMP_NUM   9
+#define COH_CLAMP_DEN   10
+
+static inline int coh_amp16(int16_t re, int16_t im)
+{
+    const int x = re < 0 ? -re : re, y = im < 0 ? -im : im;
+    return x > y ? x + (y >> 1) : y + (x >> 1);
+}
+
+// The limit L from the sum of the COH_HALF pulse amplitudes (< 2^20)
+static inline int16_t coh_clamp_limit(int32_t sum)
+{
+    return (int16_t) (sum * COH_CLAMP_NUM / (COH_CLAMP_DEN * COH_HALF));
+}
+
+// L * sqrt(2), for the rotated axes
+static inline int16_t coh_clamp_limit2(int16_t lim)
+{
+    return (int16_t) ((lim * 181 + 64) >> 7);
+}
+
+static inline int coh_clamp16(int v, int lim)
+{
+    return v > lim ? lim : v < -lim ? -lim : v;
+}
+
+static inline void coh_oct16(int16_t *re, int16_t *im, int lim, int lim2)
+{
+    const int x = coh_clamp16(*re, lim), y = coh_clamp16(*im, lim);
+    const int u = coh_clamp16(x + y, lim2), v = coh_clamp16(x - y, lim2);
+    *re = (int16_t) ((u + v) >> 1);
+    *im = (int16_t) ((u - v) >> 1);
 }
 
 // One chip: filter output at 12 MHz position t (|s| < 2^19)

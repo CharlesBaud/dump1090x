@@ -663,6 +663,36 @@ static int coh_half_avx2(const int16_t *iq, int pos, int first, unsigned thres, 
         _mm_storeu_si128((__m128i *) (bi + i), coh_to16_avx2(b32i + i, cs));
     }
 
+    // Amplitude clamp at 0.9 x the mean pulse amplitude (coh_oct16)
+    {
+        __m128i acc = _mm_setzero_si128();
+        const __m128i one16 = _mm_set1_epi16(1);
+        for (int i = 0; i < COH_HALF; i += 8) {
+            const __m128i xar = _mm_abs_epi16(_mm_loadu_si128((const __m128i *) (ar + i)));
+            const __m128i xai = _mm_abs_epi16(_mm_loadu_si128((const __m128i *) (ai + i)));
+            const __m128i xbr = _mm_abs_epi16(_mm_loadu_si128((const __m128i *) (br + i)));
+            const __m128i xbi = _mm_abs_epi16(_mm_loadu_si128((const __m128i *) (bi + i)));
+            const __m128i ma = _mm_add_epi16(_mm_max_epi16(xar, xai), _mm_srai_epi16(_mm_min_epi16(xar, xai), 1));
+            const __m128i mb = _mm_add_epi16(_mm_max_epi16(xbr, xbi), _mm_srai_epi16(_mm_min_epi16(xbr, xbi), 1));
+            acc = _mm_add_epi32(acc, _mm_madd_epi16(_mm_max_epi16(ma, mb), one16));
+        }
+        acc = _mm_add_epi32(acc, _mm_shuffle_epi32(acc, _MM_SHUFFLE(1, 0, 3, 2)));
+        acc = _mm_add_epi32(acc, _mm_shuffle_epi32(acc, _MM_SHUFFLE(2, 3, 0, 1)));
+        const int16_t lim = coh_clamp_limit(_mm_cvtsi128_si32(acc)), lim2 = coh_clamp_limit2(lim);
+        const __m128i l = _mm_set1_epi16(lim), nl = _mm_set1_epi16((int16_t) -lim);
+        const __m128i l2 = _mm_set1_epi16(lim2), nl2 = _mm_set1_epi16((int16_t) -lim2);
+        int16_t *re[2] = { ar, br }, *im[2] = { ai, bi };
+        for (int h = 0; h < 2; h++)
+            for (int i = 0; i < COH_HALF; i += 8) {
+                const __m128i x = _mm_max_epi16(_mm_min_epi16(_mm_loadu_si128((const __m128i *) (re[h] + i)), l), nl);
+                const __m128i y = _mm_max_epi16(_mm_min_epi16(_mm_loadu_si128((const __m128i *) (im[h] + i)), l), nl);
+                const __m128i u = _mm_max_epi16(_mm_min_epi16(_mm_add_epi16(x, y), l2), nl2);
+                const __m128i v = _mm_max_epi16(_mm_min_epi16(_mm_sub_epi16(x, y), l2), nl2);
+                _mm_storeu_si128((__m128i *) (re[h] + i), _mm_srai_epi16(_mm_add_epi16(u, v), 1));
+                _mm_storeu_si128((__m128i *) (im[h] + i), _mm_srai_epi16(_mm_sub_epi16(u, v), 1));
+            }
+    }
+
     // Carrier sample of each bit: the chip with the larger magnitude (|a|^2 >= |b|^2,
     // by madd of interleaved (re, im)), as a 16-bit lane mask per bit that is set when
     // b is taken; then 2-bit block sums of the samples (madd with ones), normalised

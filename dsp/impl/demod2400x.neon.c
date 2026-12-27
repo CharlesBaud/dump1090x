@@ -980,6 +980,37 @@ static int coh_half_neon(const int16_t *iq, int pos, int first, unsigned thres,
     const int cs = coh_shift(cmax, COH_CHIP_BITS);
     coh_chips16_neon(c32, COH_HALF, cs, ar, ai, br, bi);
 
+    // Amplitude clamp at 0.9 x the mean pulse amplitude (coh_oct16)
+    {
+        int32x4_t acc = vdupq_n_s32(0);
+        for (int i = 0; i < COH_HALF; i += 8) {
+            const int16x8_t xar = vabsq_s16(vld1q_s16(ar + i)), xai = vabsq_s16(vld1q_s16(ai + i));
+            const int16x8_t xbr = vabsq_s16(vld1q_s16(br + i)), xbi = vabsq_s16(vld1q_s16(bi + i));
+            const int16x8_t ma = vaddq_s16(vmaxq_s16(xar, xai), vshrq_n_s16(vminq_s16(xar, xai), 1));
+            const int16x8_t mb = vaddq_s16(vmaxq_s16(xbr, xbi), vshrq_n_s16(vminq_s16(xbr, xbi), 1));
+            acc = vpadalq_s16(acc, vmaxq_s16(ma, mb));
+        }
+#ifdef __aarch64__
+        const int32_t asum = vaddvq_s32(acc);
+#else
+        int32x2_t a2 = vadd_s32(vget_low_s32(acc), vget_high_s32(acc));
+        const int32_t asum = vget_lane_s32(vpadd_s32(a2, a2), 0);
+#endif
+        const int16_t lim = coh_clamp_limit(asum), lim2 = coh_clamp_limit2(lim);
+        const int16x8_t l = vdupq_n_s16(lim), nl = vdupq_n_s16((int16_t) -lim);
+        const int16x8_t l2 = vdupq_n_s16(lim2), nl2 = vdupq_n_s16((int16_t) -lim2);
+        int16_t *re[2] = { ar, br }, *im[2] = { ai, bi };
+        for (int h = 0; h < 2; h++)
+            for (int i = 0; i < COH_HALF; i += 8) {
+                const int16x8_t x = vmaxq_s16(vminq_s16(vld1q_s16(re[h] + i), l), nl);
+                const int16x8_t y = vmaxq_s16(vminq_s16(vld1q_s16(im[h] + i), l), nl);
+                const int16x8_t u = vmaxq_s16(vminq_s16(vaddq_s16(x, y), l2), nl2);
+                const int16x8_t v = vmaxq_s16(vminq_s16(vsubq_s16(x, y), l2), nl2);
+                vst1q_s16(re[h] + i, vhaddq_s16(u, v));
+                vst1q_s16(im[h] + i, vhsubq_s16(u, v));
+            }
+    }
+
     // Carrier sample of each bit: the chip with the larger magnitude (|a|^2 >= |b|^2,
     // int32), as a 16-bit lane mask per bit; then 2-bit block sums of the samples, normalised
     uint16x8_t pick_a[COH_NBLOCKS];

@@ -278,6 +278,18 @@ static int coh_half_generic(const int16_t *iq, int pos, int first, unsigned thre
         b[i] = (coh_c16) { coh_chip16(r32[2 * i + 1], cs), coh_chip16(i32[2 * i + 1], cs) };
     }
 
+    // Amplitude clamp at 0.9 x the mean pulse amplitude
+    int32_t asum = 0;
+    for (int i = 0; i < COH_HALF; i++) {
+        const int ma = coh_amp16(a[i].re, a[i].im), mb = coh_amp16(b[i].re, b[i].im);
+        asum += ma > mb ? ma : mb;
+    }
+    const int16_t lim = coh_clamp_limit(asum), lim2 = coh_clamp_limit2(lim);
+    for (int i = 0; i < COH_HALF; i++) {
+        coh_oct16(&a[i].re, &a[i].im, lim, lim2);
+        coh_oct16(&b[i].re, &b[i].im, lim, lim2);
+    }
+
     // Carrier sample of each bit: the chip with the larger magnitude, which holds the
     // pulse unless noise wins (a decision, but 3 dB less noise than a + b when right)
     uint8_t pick_a[COH_HALF];
