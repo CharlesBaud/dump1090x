@@ -171,6 +171,7 @@ struct candidate {
     unsigned quality;                   // data quality of the first 56 bits (0..176, decode_bits())
     unsigned quality2;                  // the same for the second 56 bits (0..256 if from the coherent pass)
     uint8_t msg[MODES_LONG_MSG_BYTES];  // demodulated frame
+    int strongest;                      // no stronger preamble peak within COHERENT_PEAK_SPAN (strongestPeak())
 };
 
 
@@ -537,7 +538,9 @@ static int emitFrame(const struct mag_buf *mag, const struct candidate *c,
     // Coherent second pass for frames the magnitude bits don't decode. Only worth
     // trying for candidates whose bits already look fairly clean (quality gate);
     // the kernel itself stops early when the carrier isn't coherent (rho2 gate).
-    if (Modes.coherent && score < SR_ACCEPT_THRESHOLD && c->quality >= COHERENT_GATE) {
+    // Of peaks close together only the strongest is tried: the others are mostly side
+    // peaks of the same frame.
+    if (Modes.coherent && score < SR_ACCEPT_THRESHOLD && c->quality >= COHERENT_GATE && c->strongest) {
         static int registered;
         if (!registered) {
             registered = 1;
@@ -799,6 +802,24 @@ static unsigned preambleFloor(const uint8_t *udata, int nt)
 }
 
 
+#ifdef DEMOD_2400X_COHERENT
+// Whether no other peak within COHERENT_PEAK_SPAN of peak i has a larger preamble
+// metric. The peaks are in order of position, so only the nearest few are looked at.
+static int strongestPeak(const struct staticdata_t *st, unsigned npeaks, unsigned i)
+{
+    const int peak = (int) st->peaks[i];
+    const unsigned m = st->metric[peak];
+    for (unsigned j = i; j-- > 0 && (int) st->peaks[j] >= peak - COHERENT_PEAK_SPAN; )
+        if (st->metric[st->peaks[j]] > m)
+            return 0;
+    for (unsigned j = i + 1; j < npeaks && (int) st->peaks[j] <= peak + COHERENT_PEAK_SPAN; j++)
+        if (st->metric[st->peaks[j]] > m)
+            return 0;
+    return 1;
+}
+#endif /* DEMOD_2400X_COHERENT */
+
+
 // Search the metric for preambles and decode them. Only peaks at positions
 // 1..limit belong to this buffer; later ones are in the next buffer's overlap
 // and are searched there, so nothing is decoded twice.
@@ -834,6 +855,9 @@ static double searchFrames(const struct mag_buf *mag, struct staticdata_t *st, i
             continue;
 
         demodFrame(&c, st->udata, nt);
+#ifdef DEMOD_2400X_COHERENT
+        c.strongest = strongestPeak(st, npeaks, i);
+#endif
 
         double energy;
         int bits = emitFrame(mag, &c, (const int16_t *) mag->data, st, nt, &energy);

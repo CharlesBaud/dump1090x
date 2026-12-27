@@ -16,6 +16,9 @@
 #ifndef COHERENT_GATE
 #define COHERENT_GATE   96u     // minimum magnitude quality of the first 56 bits to try
 #endif
+#ifndef COHERENT_PEAK_SPAN
+#define COHERENT_PEAK_SPAN 25   // only peaks with no stronger one within this many 12 MHz samples are tried
+#endif
 #ifndef COHERENT_RHO2
 #define COHERENT_RHO2   614     // minimum carrier coherence, in 1/1024 (0.6)
 #endif
