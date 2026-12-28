@@ -396,7 +396,7 @@ static void showHelp(void)
 #ifdef DEMOD_2400X
 "--target-noise-lsb <n>              With DEMOD_2400X: noise level --adaptive-range\n"
 "                                       aims for, in LSB of the receiver's samples\n"
-"                                       (default: 2.5 for 8-bit, 10 for 12-bit;\n"
+"                                       (default: 3 for 8-bit, 12 for 12-bit;\n"
 "                                       the other --adaptive-range-* and\n"
 "                                       --adaptive-burst options are for the\n"
 "                                       stock demodulator)\n"

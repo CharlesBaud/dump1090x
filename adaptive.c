@@ -712,7 +712,7 @@ static void adaptive_noise_init()
     // Defaults: half of the extra bits of 12-bit samples lift the noise, half are headroom
     const bool is8bit = (Modes.sample_bits == 8);
     if (Modes.target_noise_lsb <= 0)
-        Modes.target_noise_lsb = is8bit ? 2.5 : 10;
+        Modes.target_noise_lsb = is8bit ? 3 : 12;
 
     // LSB rms on each of I and Q; the 5% level is 1 dB below the mean power
     const double rms = Modes.target_noise_lsb / (is8bit ? 128 : 2048);

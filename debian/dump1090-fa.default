@@ -19,7 +19,7 @@ ADAPTIVE_DYNAMIC_RANGE=yes
 # (stock demodulator only)
 ADAPTIVE_DYNAMIC_RANGE_TARGET=
 # With DEMOD_2400X: noise level to aim for, in LSB of the receiver's samples
-# (leave blank for 2.5 with 8-bit receivers, 10 with 12-bit ones)
+# (leave blank for 3 with 8-bit receivers, 12 with 12-bit ones)
 ADAPTIVE_TARGET_NOISE_LSB=
 # Reduce gain when loud message bursts from nearby aircraft are seen? (stock demodulator only)
 ADAPTIVE_BURST=no
