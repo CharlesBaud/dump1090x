@@ -539,7 +539,7 @@ static void draw_modeac(uint16_t *m, unsigned modeac, unsigned f1_clock, unsigne
 #ifdef DEMOD_2400X
 
 // Magnitudes of the I/Q FIFO buffer being demodulated (interleaved 12-bit I/Q =
-// SC16Q11 layout), for the stock demodulators and adaptive gain. Only the demodulator
+// SC16Q11 layout), for the stock demodulators. Only the demodulator
 // thread uses them, so there is one array; the main loop sets demod_magnitude to NULL
 // before each buffer, and the first caller converts it. Returns NULL if out of memory.
 uint16_t *demod_magnitude;

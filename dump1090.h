@@ -441,6 +441,8 @@ struct _Modes {                             // Internal state
     unsigned adaptive_range_change_delay;
     unsigned adaptive_range_scan_delay;
     unsigned adaptive_range_rescan_delay;
+    unsigned sample_bits;       // of the receiver, 8 or 12 (12 also for more), set by the SDR driver
+    float target_noise_lsb;     // adaptive gain with DEMOD_2400X, 0 = by sample_bits
 };
 
 extern struct _Modes Modes;

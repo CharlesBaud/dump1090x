@@ -507,6 +507,13 @@ bool soapyOpen(void)
         goto error;
     }
 
+    // The receiver's own sample size, for adaptive gain: CU8, CS8, or more bits
+    double full_scale;
+    char *native = SoapySDRDevice_getNativeStreamFormat(SOAPY.dev, SOAPY_SDR_RX, SOAPY.channel, &full_scale);
+    if (native && (!strcmp(native, SOAPY_SDR_CU8) || !strcmp(native, SOAPY_SDR_CS8)))
+        Modes.sample_bits = 8;
+    free(native);
+
     SOAPY.converter = init_converter(INPUT_SC16,
                                      Modes.sample_rate,
                                      Modes.dc_filter,

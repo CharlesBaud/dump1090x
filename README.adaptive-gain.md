@@ -80,6 +80,22 @@ default. To override this target:
 * Set `ADAPTIVE_DYNAMIC_RANGE_TARGET` in `/etc/default/dump1090-fa`; or
 * Pass the `--adaptive-range-target` option on the command line.
 
+### With the DEMOD_2400X demodulator
+
+DEMOD_2400X (the default demodulator here) uses the same switch, but its own
+method. It measures the noise as the level that 5% of short windows of samples
+stay below, which hardly depends on the traffic, and uses the lowest gain that
+brings the noise up to a fixed level in steps (LSB) of the receiver's samples:
+2.5 LSB for 8-bit receivers such as RTL-SDRs, 10 LSB for 12-bit ones and
+better. To override this level:
+
+* Set `ADAPTIVE_TARGET_NOISE_LSB` in `/etc/default/dump1090-fa`; or
+* Pass the `--target-noise-lsb` option on the command line.
+
+The minimum and maximum gain settings below apply as well. The dynamic range
+target, the duty cycle, the "burst" mode and the other `--adaptive-...` options
+are for the stock demodulator only (`--no-demod2400x`).
+
 ## Adaptive gain in "burst" / loud signal mode
 
 The "burst" adaptive gain mode listens for loud bursts of signal that were

@@ -151,6 +151,7 @@ static void modesInitConfig(void) {
     Modes.adaptive_range_change_delay = 10;
     Modes.adaptive_range_scan_delay = 300;
     Modes.adaptive_range_rescan_delay = 3600;
+    Modes.sample_bits = 12;
 
     sdrInitConfig();
 }
@@ -392,6 +393,14 @@ static void showHelp(void)
 "                                       due to an increase in noise (seconds)\n"
 "--adaptive-range-rescan-delay <s>     Set periodic rescan interval for dynamic\n"
 "                                       range gain scanning (seconds)\n"
+#ifdef DEMOD_2400X
+"--target-noise-lsb <n>              With DEMOD_2400X: noise level --adaptive-range\n"
+"                                       aims for, in LSB of the receiver's samples\n"
+"                                       (default: 2.5 for 8-bit, 10 for 12-bit;\n"
+"                                       the other --adaptive-range-* and\n"
+"                                       --adaptive-burst options are for the\n"
+"                                       stock demodulator)\n"
+#endif
 "--adaptive-min-gain <g>              Set gain adjustment range lower limit (dB)\n"
 "--adaptive-max-gain <g>              Set gain adjustment range upper limit (dB)\n"
 "--adaptive-duty-cycle <p>            Set adaptive gain duty cycle %% (1..100)\n"
@@ -865,6 +874,14 @@ int main(int argc, char **argv) {
             Modes.adaptive_range_scan_delay = atoi(argv[++j]);
         } else if (!strcmp(argv[j], "--adaptive-range-rescan-delay") && more) {
             Modes.adaptive_range_rescan_delay = atoi(argv[++j]);
+#ifdef DEMOD_2400X
+        } else if (!strcmp(argv[j], "--target-noise-lsb") && more) {
+            Modes.target_noise_lsb = atof(argv[++j]);
+            if (!(Modes.target_noise_lsb > 0)) {
+                fprintf(stderr, "--target-noise-lsb needs a number above 0\n");
+                exit(1);
+            }
+#endif
         } else if (sdrHandleOption(argc, argv, &j)) {
             /* handled */
         } else {

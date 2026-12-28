@@ -115,6 +115,11 @@ static int adaptive_range_gain_limit;                  // probed maximum gain st
 static void adaptive_range_update(uint16_t *buf, unsigned length);
 static void adaptive_range_end_of_block();
 
+#ifdef DEMOD_2400X
+static bool adaptive_by_noise;                         // gain set by adaptive_noise_update(), not adaptive_update()
+static void adaptive_noise_init();
+#endif
+
 // Try to change the SDR gain to 'step' and tell the user about it,
 // with 'why' as the reason to show. Return true if the gain actually changed.
 static bool adaptive_set_gain(int step, const char *why)
@@ -169,9 +174,36 @@ void adaptive_init()
         Modes.adaptive_range_control = false;
     }        
 
+#ifdef DEMOD_2400X
+    // DEMOD_2400X has its own dynamic range control and needs no burst control
+    adaptive_by_noise = Modes.demod_2400x;
+    if (adaptive_by_noise && Modes.adaptive_burst_control) {
+        fprintf(stderr, "adaptive: --adaptive-burst is for the stock demodulator only, ignored.\n");
+        Modes.adaptive_burst_control = false;
+    }
+#endif
+
     // If we're disabled, do nothing
     if (!Modes.adaptive_burst_control && !Modes.adaptive_range_control)
         return;
+
+    // select and enforce gain limits
+    for (adaptive_gain_min = 0; adaptive_gain_min < maxgain; ++adaptive_gain_min) {
+        if (sdrGetGainDb(adaptive_gain_min) >= Modes.adaptive_min_gain_db)
+            break;
+    }
+
+    for (adaptive_gain_max = maxgain; adaptive_gain_max > adaptive_gain_min; --adaptive_gain_max) {
+        if (sdrGetGainDb(adaptive_gain_max) <= Modes.adaptive_max_gain_db)
+            break;
+    }
+
+#ifdef DEMOD_2400X
+    if (adaptive_by_noise) {
+        adaptive_noise_init();
+        return;
+    }
+#endif
 
     // Set up window, subblock, and block sizes
     // Look for 40us bursts
@@ -198,17 +230,6 @@ void adaptive_init()
     adaptive_range_radix = calloc(65536, sizeof(unsigned));
     adaptive_range_state = RANGE_RESCAN_UP;
 
-    // select and enforce gain limits
-    for (adaptive_gain_min = 0; adaptive_gain_min < maxgain; ++adaptive_gain_min) {
-        if (sdrGetGainDb(adaptive_gain_min) >= Modes.adaptive_min_gain_db)
-            break;
-    }
-
-    for (adaptive_gain_max = maxgain; adaptive_gain_max > adaptive_gain_min; --adaptive_gain_max) {
-        if (sdrGetGainDb(adaptive_gain_max) <= Modes.adaptive_max_gain_db)
-            break;
-    }
-
     fprintf(stderr, "adaptive: enabled adaptive gain control with gain limits %.1fdB (step %d) .. %.1fdB (step %d)\n",
             sdrGetGainDb(adaptive_gain_min), adaptive_gain_min, sdrGetGainDb(adaptive_gain_max), adaptive_gain_max);
     if (Modes.adaptive_range_control)
@@ -226,6 +247,12 @@ void adaptive_update(uint16_t *buf, unsigned length, struct modesMessage *decode
 {
     if (!Modes.adaptive_burst_control && !Modes.adaptive_range_control)
         return;
+
+#ifdef DEMOD_2400X
+    // The stock demodulator standing in for DEMOD_2400X: the gain stays as it is
+    if (adaptive_by_noise)
+        return;
+#endif
 
     // process complete subblocks
     while (length >= adaptive_subblock_samples_remaining) {
@@ -645,3 +672,149 @@ static void adaptive_control_update()
     else if (gain_up && !gain_not_up)
         adaptive_increase_gain(gain_up_reason);
 }
+
+#ifdef DEMOD_2400X
+//
+// Dynamic range control with DEMOD_2400X (--adaptive-range)
+//
+// The noise is the level that 5% of short windows of samples stay below: gaps between
+// messages, whatever the traffic. The gain is the lowest one that brings the noise up to
+// a fixed level in LSB of the receiver's samples (--target-noise-lsb). Below that the
+// samples' own steps cost weak messages; above it, strong messages clip for no gain in
+// range. Messages play no part, so there is no burst control.
+//
+
+#define NOISE_BINS     180          // windows by power, 0.5 dB each, from -90 dBFS
+#define NOISE_FADE     60.0         // the bins fade with this time constant, seconds
+#define NOISE_SETTLE   1.0          // after a gain change, samples taken at the old gain, seconds
+#define NOISE_MEASURE  10.0         // measure this long before a decision, seconds
+#define NOISE_START    15.0         // coarse steps for this long after the start, seconds
+#define NOISE_RELEARN  3600.0       // measure a gain step again after this long, seconds
+
+static double noise_target;                            // 5% level to aim for, dBFS
+static double noise_bin[NOISE_BINS];
+static double noise_time;                              // since the start, seconds
+static double noise_age;                               // since the last gain change, seconds
+static double noise_since_check;                       // seconds
+static int noise_last_gain = -1;                       // gain step before the last change, -1 = none
+static double noise_last_level;                        // level measured there, dBFS
+static struct {
+    double db;                                         // measured level change from the step below
+    double time;                                       // when, 0 = not measured
+} noise_step[STATS_GAIN_COUNT];
+
+static void adaptive_noise_init()
+{
+    // The top gain step of an RTL-SDR is the tuner's own AGC
+    if (Modes.sdr_type == SDR_RTLSDR && adaptive_gain_max == sdrGetMaxGain() && adaptive_gain_max > adaptive_gain_min)
+        --adaptive_gain_max;
+
+    // Defaults: half of the extra bits of 12-bit samples lift the noise, half are headroom
+    const bool is8bit = (Modes.sample_bits == 8);
+    if (Modes.target_noise_lsb <= 0)
+        Modes.target_noise_lsb = is8bit ? 2.5 : 10;
+
+    // LSB rms on each of I and Q; the 5% level is 1 dB below the mean power
+    const double rms = Modes.target_noise_lsb / (is8bit ? 128 : 2048);
+    noise_target = 10 * log10(2 * rms * rms) - 1.0;
+
+    fprintf(stderr, "adaptive: enabled adaptive gain control for DEMOD_2400X with gain limits %.1fdB (step %d) .. %.1fdB (step %d)\n",
+            sdrGetGainDb(adaptive_gain_min), adaptive_gain_min, sdrGetGainDb(adaptive_gain_max), adaptive_gain_max);
+    fprintf(stderr, "adaptive: target noise %.1f LSB of %u-bit samples (%.1fdBFS)\n",
+            Modes.target_noise_lsb, is8bit ? 8u : 12u, noise_target);
+    adaptive_set_gain(sdrGetGain(), "constraining gain to adaptive gain limits");
+}
+
+void adaptive_noise_window(double power)
+{
+    if (noise_age < NOISE_SETTLE)
+        return;
+    const int b = (int) ((10 * log10(power + 1e-9) + 90) * 2);
+    noise_bin[b < 0 ? 0 : b >= NOISE_BINS ? NOISE_BINS - 1 : b]++;
+}
+
+// The level 5% of the windows stay below, dBFS
+static double noiseLevel()
+{
+    double sum = 0, below = 0;
+    for (int i = 0; i < NOISE_BINS; ++i)
+        sum += noise_bin[i];
+    int i = 0;
+    while (i < NOISE_BINS - 1 && below + noise_bin[i] < 0.05 * sum)
+        below += noise_bin[i++];
+    return -90 + 0.5 * (i + (noise_bin[i] > 0 ? (0.05 * sum - below) / noise_bin[i] : 0));
+}
+
+static void noiseSetGain(int step, double level)
+{
+    char why[80];
+    snprintf(why, sizeof(why), "noise %.1fdBFS, target %.1fdBFS", level, noise_target);
+    const int from = sdrGetGain();
+    if (!adaptive_set_gain(step, why))
+        return;
+    noise_last_gain = from;
+    noise_last_level = level;
+    memset(noise_bin, 0, sizeof(noise_bin));
+    noise_age = 0;
+}
+
+void adaptive_noise_update(unsigned samples)
+{
+    const double dt = samples / Modes.sample_rate;
+    noise_time += dt;
+    noise_age += dt;
+    noise_since_check += dt;
+    for (int i = 0; i < NOISE_BINS; ++i)
+        noise_bin[i] *= 1 - dt / NOISE_FADE;
+    if (noise_since_check < 1)
+        return;
+    noise_since_check = 0;
+
+    const int gain = sdrGetGain();
+    if (gain < 0 || gain >= STATS_GAIN_COUNT)
+        return;
+    ++Modes.stats_current.adaptive_gain_seconds[gain];
+    if (noise_age < NOISE_SETTLE + 1)
+        return;
+
+    const double level = noiseLevel();
+    const double missing = noise_target - level;        // dB
+    Modes.stats_current.adaptive_valid = true;
+    Modes.stats_current.adaptive_noise_dbfs = level;
+    Modes.stats_current.adaptive_range_gain_limit = gain;
+
+    // At the start, far off: straight to about the right gain
+    if (noise_time < NOISE_START && fabs(missing) > 4) {
+        const double want = sdrGetGainDb(gain) + missing;
+        int step = gain;
+        while (step < adaptive_gain_max && sdrGetGainDb(step) < want)
+            ++step;
+        while (step > adaptive_gain_min && sdrGetGainDb(step) > want)
+            --step;
+        noiseSetGain(step, level);
+        return;
+    }
+
+    if (noise_age < NOISE_SETTLE + NOISE_MEASURE)
+        return;
+
+    // What the step between the last gain and this one is worth
+    if (noise_last_gain >= 0) {
+        const int upper = gain > noise_last_gain ? gain : noise_last_gain;
+        if (abs(gain - noise_last_gain) == 1) {
+            noise_step[upper].db = (gain == upper) ? level - noise_last_level : noise_last_level - level;
+            noise_step[upper].time = noise_time;
+        }
+        noise_last_gain = -1;
+    }
+
+    if (missing > 0.5) {
+        noiseSetGain(gain + 1, level);
+    } else if (missing < 0 && gain > adaptive_gain_min) {
+        // Down if the target is still reached there. If that isn't known, try it
+        const bool known = noise_step[gain].time > 0 && noise_time - noise_step[gain].time < NOISE_RELEARN;
+        if (!known || level - noise_step[gain].db >= noise_target)
+            noiseSetGain(gain - 1, level);
+    }
+}
+#endif

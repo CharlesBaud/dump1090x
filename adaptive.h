@@ -27,4 +27,11 @@ struct modesMessage;
 void adaptive_init();
 void adaptive_update(uint16_t *buf, unsigned length, struct modesMessage *decoded);
 
+#ifdef DEMOD_2400X
+// Adaptive gain with DEMOD_2400X: the power of each noise window (full scale = 1.0),
+// then the number of new samples the windows were taken from
+void adaptive_noise_window(double power);
+void adaptive_noise_update(unsigned samples);
+#endif
+
 #endif

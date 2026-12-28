@@ -315,6 +315,7 @@ bool rtlsdrOpen(void)
 
     if (Modes.adaptive_range_target == 0)
         Modes.adaptive_range_target = 30.0;
+    Modes.sample_bits = 8;
     
     return true;
 }

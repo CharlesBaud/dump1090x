@@ -157,12 +157,6 @@ struct staticdata_t {
     unsigned prev_mlen;     // new samples in the previous buffer (0 = no previous buffer)
     int next_start;         // first peak position to search in this buffer (skips the rest of a
                             // frame decoded at the end of the previous buffer)
-
-    // Adaptive gain input, as demod_2400.c: 2.4 MHz magnitudes (0..65535) of this piece
-    // (from getMagnitude(), shared with the stock demodulators) and the first sample not
-    // yet passed to adaptive_update()
-    uint16_t *amag;         // NULL when adaptive gain is off
-    unsigned adaptive_end;
 };
 
 // One preamble candidate
@@ -765,15 +759,6 @@ static int emitFrame(const struct mag_buf *mag, const struct candidate *c,
     if (mm.signalLevel > 0.50119)
         Modes.stats_current.strong_signal_count++;      // above -3 dBFS
 
-    // Adaptive gain: the samples since the last frame, then this frame's (preamble included)
-    if (st->amag) {
-        unsigned j = (unsigned) (c->pos + UPSAMPLE_DELAY) / 5;
-        if (j > st->adaptive_end)
-            adaptive_update(&st->amag[st->adaptive_end], j - st->adaptive_end, NULL);
-        st->adaptive_end = j + (mm.msgbits + 8) * 12 / 5;
-        adaptive_update(&st->amag[j], st->adaptive_end - j, &mm);
-    }
-
     useModesMessage(&mm);
     return mm.msgbits;
 }
@@ -880,7 +865,7 @@ static double searchFrames(const struct mag_buf *mag, struct staticdata_t *st, i
 //#define CHECK_USAMP
 //#define CHECK_POW
 // mag->data contains DC-removed signed 12-bit I/Q sample pairs (-2048..2047): [overlap | new samples]
-static void demodulateBlock(struct mag_buf *mag, struct staticdata_t *st, uint16_t *amag)
+static void demodulateBlock(struct mag_buf *mag, struct staticdata_t *st)
 {
    unsigned overlap = mag->overlap;
    unsigned dlen = mag->validLength;            // whole buffer, overlap included
@@ -920,26 +905,8 @@ static void demodulateBlock(struct mag_buf *mag, struct staticdata_t *st, uint16
    checkMetric(st->metric, mlen);
 #endif
 
-   // Magnitudes for adaptive gain, on the stock scale
-   st->amag = amag;
-   if (amag) {
-       if (st->adaptive_end > newlen || (mag->flags & MAGBUF_DISCONTINUOUS))
-           st->adaptive_end = 0;
-   }
-
    // Decode the frames this buffer owns
    double signal_energy = searchFrames(mag, st, mlen, ulen);
-
-   // Adaptive gain: the rest of the new samples; a frame running into the overlap
-   // carries on into the next buffer, as demod_2400.c
-   if (st->amag) {
-       if (st->adaptive_end < newlen) {
-           adaptive_update(&st->amag[st->adaptive_end], newlen - st->adaptive_end, NULL);
-           st->adaptive_end = 0;
-       } else {
-           st->adaptive_end -= newlen;
-       }
-   }
 
    // Noise power = everything in the new samples that wasn't a decoded frame
    Modes.stats_current.noise_power_sum += mag->mean_power * newlen - signal_energy;
@@ -948,7 +915,7 @@ static void demodulateBlock(struct mag_buf *mag, struct staticdata_t *st, uint16
 
 // Mean power of the new samples (12-bit full scale 2048 = 1.0), for the noise estimate:
 // from one window of 56 samples in 64, 40,000 a minute, which is close to the mean of all
-// of them for next to no CPU (interleaved I, Q)
+// of them for next to no CPU (interleaved I, Q). Adaptive gain uses the same windows
 static double windowPower(const struct mag_buf *mag)
 {
     enum { WINDOW = 56, EVERY = 64 };
@@ -963,7 +930,11 @@ static double windowPower(const struct mag_buf *mag)
             e += iq[i] * iq[i];
         sum += (uint32_t) e;
         count += n;
+        if (Modes.adaptive_range_control && n == WINDOW)
+            adaptive_noise_window(e / (2048.0 * 2048.0 * WINDOW));
     }
+    if (Modes.adaptive_range_control)
+        adaptive_noise_update(newlen);
     return count ? sum / 2048.0 / 2048.0 / count : 0;
 }
 
@@ -974,11 +945,6 @@ void demodulate2400x(struct mag_buf *mag)
    const unsigned overlap = mag->overlap;
    const unsigned newlen = mag->validLength - overlap;
    if (allocateBuffers(&stdata, MIN(mag->totalLength, overlap + DEMOD_BLOCK)) < 0)
-       return;
-
-   // Magnitudes of the whole buffer for adaptive gain (made once, see getMagnitude())
-   uint16_t *amag = NULL;
-   if ((Modes.adaptive_burst_control || Modes.adaptive_range_control) && (amag = getMagnitude(mag)) == NULL)
        return;
 
    const double mean_power = windowPower(mag);
@@ -995,7 +961,7 @@ void demodulate2400x(struct mag_buf *mag)
        piece.sysTimestamp = mag->sysTimestamp + receiveclock_ms_elapsed(mag->sampleTimestamp, piece.sampleTimestamp);
        if (start)
            piece.flags &= ~MAGBUF_DISCONTINUOUS;
-       demodulateBlock(&piece, &stdata, amag ? amag + start : NULL);
+       demodulateBlock(&piece, &stdata);
    }
 }
 
